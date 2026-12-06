@@ -1,0 +1,62 @@
+{
+  "name": "coopani-world-agent-bridge",
+  "version": "0.1.7",
+  "type": "module",
+  "description": "工坊传书（需 Coopanion 0.2.22+）：通过纯本地目录信箱，打通外部 AI 编程助手（Antigravity / Claude Code / Cursor / Codex / WorkBuddy 等）与桌宠的双向简报与便签传递。",
+  "author": {
+    "name": "Mr.Q"
+  },
+  "license": "MIT",
+  "keywords": [
+    "cortico-world",
+    "cortico",
+    "agent-bridge",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "codex",
+    "coding-agent",
+    "companion"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "工坊传书",
+    "describe": "describe.json",
+    "icon": "assets/icon.svg",
+    "webUiClient": "web/panel-0.1.7.js",
+    "webUiStyle": "web/panel-0.1.7.css",
+    "tags": [
+      "apps",
+      "local",
+      "external-setup"
+    ],
+    "locales": {
+      "zh": {
+        "displayName": "工坊传书",
+        "description": "工坊传书（需 Coopanion 0.2.22+）：通过纯本地目录协议，打通外部 AI 编程工坊与桌宠的双向传书信箱。\n\n**它怎么工作。** 在本地独立交换目录的 `from-agent/inbox/` 收到外部助手（Antigravity / Claude Code / Cursor / Codex / WorkBuddy 等）写下的 `.md`/`.txt` 简报后，等文件写入稳定（且自动等待 0 字节空文件写完）即推送客观观察事件并原子移入 `archived/`（重启零重放）。\n\n**桌宠能做什么。** 能向外部工坊写下外发便签与委托（外部移入 `done/` 后会收到「已被取走」回执）、按时间倒序翻看归档或待取便签列表，以及分段阅读被截断的长简报正文。\n\n**它不会做的事。** 不读取你的代码仓库、终端画面、报错日志或 IDE 登录态，不拉起外部子进程，也不替桌宠改写 `workspace/` 记忆文件。\n\n**装完怎么用。** 在「工坊传书」面板点击「选择文件夹切换…」选定本宠专属空目录（禁止指向宿主或 `dataDir`；内置 `.agent-bridge-owner.json` 多宠独占防撞锁），再切换你常用的编程助手标签一键复制接入指令贴入对应规则文件即可。\n\n**已知限制。** 仅支持纯文本与 `.md`/`.txt` 简报，图片或二进制附件会跳过并提示；支持设置单篇直出字数与单日入站限流，超长正文可按需分段读取。"
+      },
+      "en": {
+        "displayName": "Agent Bridge",
+        "description": "Agent Bridge (Needs Coopanion 0.2.22+): A local folder mailbox connecting external AI coding agents (Antigravity, Claude Code, Cursor, Codex, WorkBuddy, etc.) with your desktop companion.\n\n**How it works.** Watches an isolated exchange directory configured by you: when an external agent writes a `.md` or `.txt` brief into `from-agent/inbox/`, the extension waits for non-empty write stability, pushes an objective observation event, and atomically moves the file into `archived/` (zero replay across restarts).\n\n**What your companion can do.** Leave notes or handoffs for external coding agents in `to-agent/outbox/` (and receive a receipt once moved to `done/`), browse recent archived or pending note metadata newest-first, and read long truncated briefs in pages.\n\n**What it does NOT do.** Never reads your code repository, terminal output, IDE credentials, or companion `workspace/` memory; never spawns external processes or touches host directories.\n\n**Setup.** Open the Agent Bridge panel, click \"Choose Folder...\" (or enter an isolated `bridgeDir` that does not overlap host or `dataDir`; includes a multi-companion lock via `.agent-bridge-owner.json`), and copy the ready-to-paste instructions for your coding agent.\n\n**Limitations.** Plain text `.md`/`.txt` only; binary files and images are skipped with a warning. Supports configurable inline character cap and daily inbound limit."
+      }
+    }
+  },
+  "files": [
+    "src",
+    "web",
+    "assets",
+    "ENV_PROMPT.md",
+    "README.md",
+    "CHANGELOG.md",
+    "describe.json",
+    "LICENSE"
+  ]
+}

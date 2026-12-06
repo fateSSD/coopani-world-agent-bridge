@@ -1,0 +1,148 @@
+{
+  "tools": [
+    {
+      "name": "bridge_send_note",
+      "description": "Write a note or task handoff into the external coding agent outbox (to-agent/outbox/). Use this when there is a clear request, task, or summary to pass along to an external coding agent. Returns the saved filename and path.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "content"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Short descriptive title for the note (used to generate the filename and frontmatter)."
+          },
+          "content": {
+            "type": "string",
+            "description": "Plain text or Markdown body of the note."
+          },
+          "target": {
+            "type": "string",
+            "description": "Optional target agent name (for example Antigravity, Claude Code, Cursor, Codex, or WorkBuddy)."
+          }
+        }
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "向外部 AI 编程工坊发件箱写入一篇便签或委托。",
+        "en": "Writes a note or task handoff into the external agent outbox."
+      }
+    },
+    {
+      "name": "bridge_list_archive",
+      "description": "List note metadata (filename, modified time, title, character count) in archived, outbox, or done, sorted newest first without returning file bodies. Use this to check past briefs or pending outbox notes.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "type": "string",
+            "enum": [
+              "archived",
+              "outbox",
+              "done"
+            ],
+            "description": "Which mailbox folder to list. Defaults to archived."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Maximum number of entries to return (1-30). Defaults to 10."
+          }
+        }
+      },
+      "tags": [
+        "read"
+      ],
+      "summary": {
+        "zh": "按时间倒序列出传书信箱的元数据清单（不含正文）。",
+        "en": "Lists metadata of notes in archived, outbox, or done (newest first, no body)."
+      }
+    },
+    {
+      "name": "bridge_read_note",
+      "description": "Read the text content of a specific brief or note by exact filename in archived, outbox, or done, with optional offset and limit for paginated reading when an inline brief was truncated.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "box",
+          "filename"
+        ],
+        "properties": {
+          "box": {
+            "type": "string",
+            "enum": [
+              "archived",
+              "outbox",
+              "done"
+            ],
+            "description": "Which mailbox folder to read from."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Exact filename inside that box (plain filename only, no path separators)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Character offset to start reading from. Defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 4000,
+            "description": "Maximum characters to return in this page (100-4000). Defaults to 1500."
+          }
+        }
+      },
+      "tags": [
+        "read"
+      ],
+      "summary": {
+        "zh": "按文件名分段读取指定信箱中的单篇简报或便签正文。",
+        "en": "Reads a specific note in pages by filename with path-traversal protection."
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "agent-bridge.inbox",
+      "description": {
+        "zh": "外部 AI 编程工坊投递的新简报已到达并归档；默认 debounce 投递，frontmatter 显式声明 priority: urgent 且允许时升级为 flush。",
+        "en": "A new brief from an external coding agent arrived and was archived; debounce by default, or flush when priority: urgent is set and allowed."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "agent-bridge.done",
+      "description": {
+        "zh": "桌宠留给工坊的外发便签已被外部移入 done/ 取走时的回执事件。",
+        "en": "Receipt pushed when an outbox note is moved into done/ by an external coding agent."
+      },
+      "trigger": "piggyback"
+    },
+    {
+      "type": "agent-bridge.warn",
+      "description": {
+        "zh": "触发单日限流、遇到非文本/二进制文件或空白文件跳过时的提示事件。",
+        "en": "Warning event pushed when daily inbound limit is reached or an unsupported/binary/empty file is skipped."
+      },
+      "trigger": "piggyback"
+    }
+  ],
+  "prompts": [
+    {
+      "key": "worlds.agent-bridge.envPrompt",
+      "title": "工坊传书提示词",
+      "role": "envPrompt",
+      "content": "# 工坊传书（Agent Bridge）\n\n这里是桌面与外部 AI 编程工坊之间的双向传书信箱。\n\n**硬约束：**\n- **你只能看到工坊主动写进信箱的文字简报，看不到外部代码仓库、终端画面、报错日志或工坊是否在线；没写在简报里的细节绝不脑补。**\n- **收到工坊简报后，由你自己决定要不要回应、要不要记进长期记忆；普通进度同步若无需表态，直接静默消化即可，不要机械复读「收到」。**\n- **把便签放进发件箱只代表已投递，不代表外部工坊已开始执行；在收到「已被取走」回执前，不要假设对方已经处理。**\n- **信箱仅读取纯文本与 Markdown；若遇到图片或二进制附件提示，绝不编造其内容。**\n\n## 配合边界\n- 简报正文已随事件完整送达的，直接消化即可，无需再调读取工具重读。\n- 仅在有明确事项、任务或近期摘要需要转交外部工坊时才写外发便签，单次表达清楚，不要把普通闲聊拆成多封便签连发。\n"
+    }
+  ]
+}
