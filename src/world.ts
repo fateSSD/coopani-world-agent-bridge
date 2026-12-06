@@ -71,9 +71,9 @@ const PKG_FILE = fileURLToPath(new URL('../package.json', import.meta.url));
 
 const PKG_VERSION: string = (() => {
   try {
-    return (JSON.parse(readFileSync(PKG_FILE, 'utf8')) as { version?: string }).version ?? '0.1.7';
+    return (JSON.parse(readFileSync(PKG_FILE, 'utf8')) as { version?: string }).version ?? '0.1.8';
   } catch {
-    return '0.1.7';
+    return '0.1.8';
   }
 })();
 

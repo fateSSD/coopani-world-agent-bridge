@@ -89,7 +89,7 @@ async function copyText(text, container, doc) {
 
 function buildDiagnostics(snap) {
   return [
-    `coopani-world-agent-bridge v${snap.version || '0.1.7'}`,
+    `coopani-world-agent-bridge v${snap.version || '0.1.8'}`,
     `dirState: ${snap.dirState}`,
     `counts: inbox=${snap.counts?.inbox ?? 0} archived=${snap.counts?.archived ?? 0} outbox=${snap.counts?.outbox ?? 0} done=${snap.counts?.done ?? 0}`,
     `dailyQuota: ${snap.dailyCount ?? 0}/${snap.dailyInboundLimit ?? 30}`,
@@ -100,7 +100,7 @@ function buildDiagnostics(snap) {
 }
 
 function buildSuggestionTemplate(snap, isZh) {
-  const ver = snap?.version || '0.1.7';
+  const ver = snap?.version || '0.1.8';
   if (isZh) {
     return [
       `【建议/反馈】工坊传书（coopani-world-agent-bridge）v${ver}`,

@@ -1,6 +1,6 @@
 {
   "name": "coopani-world-agent-bridge",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "description": "工坊传书（需 Coopanion 0.2.22+）：通过纯本地目录信箱，打通外部 AI 编程助手（Antigravity / Claude Code / Cursor / Codex / WorkBuddy 等）与桌宠的双向简报与便签传递。",
   "author": {
@@ -31,8 +31,8 @@
     "displayName": "工坊传书",
     "describe": "describe.json",
     "icon": "assets/icon.svg",
-    "webUiClient": "web/panel-0.1.7.js",
-    "webUiStyle": "web/panel-0.1.7.css",
+    "webUiClient": "web/panel-0.1.8.js",
+    "webUiStyle": "web/panel-0.1.8.css",
     "tags": [
       "apps",
       "local",

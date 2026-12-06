@@ -74,17 +74,17 @@
 
 .ab-pill-ok {
   color: var(--ok, #0f766e);
-  background: rgba(15, 118, 110, 0.12);
+  background: color-mix(in srgb, var(--ok, #0f766e) 14%, transparent);
 }
 
 .ab-pill-off {
   color: var(--ink-dim, #6b7280);
-  background: rgba(107, 114, 128, 0.12);
+  background: color-mix(in srgb, var(--ink-dim, #6b7280) 14%, transparent);
 }
 
 .ab-pill-err {
   color: var(--danger, #b91c1c);
-  background: rgba(185, 28, 28, 0.12);
+  background: color-mix(in srgb, var(--danger, #b91c1c) 14%, transparent);
 }
 
 .ab-intro {
@@ -140,8 +140,8 @@
 }
 
 .ab-banner-err {
-  background: rgba(185, 28, 28, 0.08);
-  border-color: rgba(185, 28, 28, 0.28);
+  background: color-mix(in srgb, var(--danger, #b91c1c) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger, #b91c1c) 32%, transparent);
   color: var(--danger, #b91c1c);
 }
 
@@ -186,17 +186,17 @@
 
 .ab-feedback.is-ok {
   color: var(--ok, #0f766e);
-  background: rgba(15, 118, 110, 0.1);
+  background: color-mix(in srgb, var(--ok, #0f766e) 13%, transparent);
 }
 
 .ab-feedback.is-info {
   color: var(--ink-soft, #374151);
-  background: rgba(127, 127, 127, 0.09);
+  background: var(--sheet-2, rgba(127, 127, 127, 0.09));
 }
 
 .ab-feedback.is-err {
   color: var(--danger, #b91c1c);
-  background: rgba(185, 28, 28, 0.1);
+  background: color-mix(in srgb, var(--danger, #b91c1c) 13%, transparent);
 }
 
 .ab-stats {
@@ -300,7 +300,7 @@
 .ab-tab.is-active {
   border-color: var(--accent, var(--ok, #0f766e));
   color: var(--accent, var(--ok, #0f766e));
-  background: rgba(15, 118, 110, 0.1);
+  background: color-mix(in srgb, var(--accent, var(--ok, #0f766e)) 12%, transparent);
   font-weight: 600;
 }
 

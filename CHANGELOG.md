@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8 - 2026-12-06
+
+- Adapted panel dark mode (`web/panel-0.1.8.{js,css}`): replaced 9 hardcoded `rgba(...)` status pills, banners, and active tab highlights with `color-mix()` derived from host CSS variables (`--ok`, `--warn`, `--danger`, `--accent`) and bumped versioned asset paths to refresh the immutable browser cache.
+
 ## 0.1.7 - 2026-12-06
 
 - Implemented `readFrontmatterSnippet` bounded snippet reader for `>2MB` notes in `listBoxEntries` and `processDone`, fixing `tsc` errors and missing large-file listings.
