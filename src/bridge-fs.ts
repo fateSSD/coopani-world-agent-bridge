@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { DIRECT_DB, mailRoot } from './addresses.mjs';
 
 export interface BridgeDirs {
   root: string;
@@ -161,6 +162,11 @@ export function validateBridgeDir(rawDir: string, forbiddenDirs: readonly string
     };
   }
   const resolved = resolve(cleaned);
+  const reserved = mailRoot();
+  if (existsSync(join(resolved, DIRECT_DB)) ||
+      (existsSync(reserved) && (normForCompare(resolved) + sep).startsWith(normForCompare(reserved) + sep))) {
+    return { ok: false, state: 'error', reason: '这是独立专箱，不能用作旧版信箱。' };
+  }
   const cleanForbidden = forbiddenDirs.map((f) => (typeof f === 'string' ? f.trim() : '')).filter(Boolean);
   for (const f of cleanForbidden) {
     if (pathsOverlap(resolved, f)) {

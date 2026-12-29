@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 - 2026-12-29
+
+- 增加自愿开启的本机一对一专箱。桌宠面板只登记两个公开地址，两端通过独立的 `coopani-mail` 工具验证各自密钥、核对短码和主动收发。工具需要 Node.js 24+。
+- 分开收妥、拆开与本页临时参考。并发取件仅产生一次回执，解绑后旧配对不能继续收发。专箱正文不会进入旧归档、宿主事件、模型工具或手账。
+- 面板资源更新为 `web/panel-0.2.0.{js,css}`。保留目录信箱、历史配置和旧面板文件。没有自动迁移、外部助手登录或云端同步。
+
 ## 0.1.8 - 2026-12-06
 
 - Adapted panel dark mode (`web/panel-0.1.8.{js,css}`): replaced 9 hardcoded `rgba(...)` status pills, banners, and active tab highlights with `color-mix()` derived from host CSS variables (`--ok`, `--warn`, `--danger`, `--accent`) and bumped versioned asset paths to refresh the immutable browser cache.

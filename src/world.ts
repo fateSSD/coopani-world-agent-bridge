@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { mailRoot, register } from './addresses.mjs';
 import {
   closeSync,
   existsSync,
@@ -47,6 +48,7 @@ import {
   normForCompare,
   OWNER_LEASE_MS,
   ownerIdForDataDir,
+  pathsOverlap,
   readOwnerLock,
   releaseOwnerLock,
   renameSyncWithRetry,
@@ -71,9 +73,9 @@ const PKG_FILE = fileURLToPath(new URL('../package.json', import.meta.url));
 
 const PKG_VERSION: string = (() => {
   try {
-    return (JSON.parse(readFileSync(PKG_FILE, 'utf8')) as { version?: string }).version ?? '0.1.8';
+    return (JSON.parse(readFileSync(PKG_FILE, 'utf8')) as { version?: string }).version ?? '0.2.0';
   } catch {
-    return '0.1.8';
+    return '0.2.0';
   }
 })();
 
@@ -2126,6 +2128,8 @@ export class AgentBridgeWorld implements World {
   }
 
   webUi(language?: Language): WorldWebUiDecl {
+    // The host may request the panel declaration immediately before the first start.
+    const started = this.runGen || 1;
     const isZh = !language || language.startsWith('zh');
     return {
       label: isZh ? '工坊传书' : 'Agent Bridge',
@@ -2148,8 +2152,8 @@ export class AgentBridgeWorld implements World {
           id: 'main',
           title: isZh ? '工坊传书' : 'Agent Bridge',
           description: isZh
-            ? '只读查看交换目录状态，为当前桌宠配置专属信箱目录，并一键复制接入指令。'
-            : 'Mailbox overview, dedicated folder switcher, and one-click setup instructions for external coding agents.',
+            ? '配置目录信箱，或为当前桌宠登记本机一对一专箱的公开地址。'
+            : 'Configure a folder mailbox or register public addresses for local one-to-one mail.',
         },
       ],
       invoke: async (panel, method, args) => {
@@ -2158,6 +2162,19 @@ export class AgentBridgeWorld implements World {
         }
         if (method === 'snapshot' || method === '') {
           return this.buildSnapshot();
+        }
+        if (method === 'registerBox') {
+          const addresses = Array.isArray(args) && args.length === 1 ? args[0] : null;
+          const blocked = [...this.forbiddenDirs(), this.cfg.bridgeDir];
+          if (!this.isRunActive(started) || !this.cfg.enabled || !this.opts.dataDir ||
+              !addresses || typeof addresses !== 'object' || Object.keys(addresses).sort().join(',') !== 'bot,desk' ||
+              blocked.some(p => p && pathsOverlap(p, mailRoot()))) throw new Error('专箱登记不可用。');
+          try {
+            const pair = addresses as { desk: string; bot: string };
+            return register(this.myOwnerId, pair.desk, pair.bot);
+          } catch {
+            throw new Error('登记失败，请检查双方公开地址和本机目录权限。');
+          }
         }
         if (method === 'setBridgeDir') {
           return this.handleSetBridgeDir(args ?? []);

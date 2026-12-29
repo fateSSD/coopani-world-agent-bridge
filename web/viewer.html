@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>工坊传书 · 本机专箱</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/viewer.js"></script>
+</head>
+<body class="ab-local">
+<main class="ab-root">
+  <header class="ab-header"><h1 class="ab-title">工坊传书 · 本机专箱</h1><button class="ab-btn" id="end" disabled>退出并清屏</button></header>
+  <p id="notice" class="ab-muted" role="status">正在核对一次性链接…</p>
+  <section class="ab-card" id="setup" hidden>
+    <h2 class="ab-card-title">选择本端身份</h2>
+    <p>每次仅打开一端。新用户请为两端各运行一次工具，分别生成地址。已有密钥可直接进入。</p>
+    <label>本端<select id="role" class="ab-input"><option value="desk">桌宠端</option><option value="bot">本地对端</option></select></label>
+    <button class="ab-btn" id="make">首次使用，生成本端地址</button>
+    <div id="address" hidden>
+      <p>只把下方公开地址填入桌宠的「工坊传书」面板。两端都登记后，复制面板给出的专箱号。</p>
+      <code id="public"></code>
+    </div>
+    <label>个人密钥<input id="key" class="ab-input" type="password" autocomplete="off" maxlength="64" spellcheck="false"></label>
+    <button class="ab-btn ab-btn-ghost" id="reveal">查看密钥</button>
+    <p>请独立保管密钥，关闭后无法找回。不要把密钥交给另一端、宿主面板或模型。请使用私人浏览器窗口。</p>
+    <label>两端共用的专箱号<input class="ab-input" id="box" autocomplete="off" maxlength="32" spellcheck="false"></label>
+    <button class="ab-btn" id="enter">用本端密钥进入</button>
+  </section>
+  <div id="letter"></div>
+</main>
+</body>
+</html>

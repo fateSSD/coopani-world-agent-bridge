@@ -41,7 +41,7 @@ export function agentBridgeConfigGroups(language?: string): ConfigGroup[] {
             type: 'string',
             title: isZh ? '交换目录路径' : 'Bridge Directory',
             description: isZh
-              ? '填写独立空目录的绝对路径（如 D:\\chloe-bridge），禁止指向 Coopanion 安装目录、dataDir 或工作区。留空时不启用监听。'
+              ? '填写独立空目录的绝对路径，禁止指向 Coopanion 安装目录、dataDir 或工作区。留空时不启用监听。'
               : 'Absolute path to an isolated exchange directory. Must not overlap Coopanion install, dataDir, or workspace directories. Leave empty to pause watching.',
             'x-path': { kind: 'directory' },
             'x-hot': true,
