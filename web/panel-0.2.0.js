@@ -348,13 +348,13 @@ export default {
           const statsHtml = `
             <div class="ab-stats-wrap">
               <div class="ab-stats">
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '待收' : 'Inbox'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '已归档' : 'Archived'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待取' : 'Outbox'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '已取走' : 'Done'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '外部待收' : 'Inbound pending'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '桌宠已归档' : 'Pet archived'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待外部取' : 'Outbound waiting'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '外部已取走' : 'External picked up'}</div></div>
                 <div class="ab-stat">
                   <div class="ab-stat-v">${s.dailyCount}/${s.dailyInboundLimit}</div>
-                  <div class="ab-stat-k">${isZh ? '今日额度' : 'Quota'}</div>
+                  <div class="ab-stat-k">${isZh ? '今日额度' : 'Daily quota'}</div>
                 </div>
               </div>
               ${inboxNoteHtml}
@@ -363,19 +363,19 @@ export default {
 
           const gridHtml = `
             <div class="ab-grid">
-              <section class="ab-col ab-col-pending">
-                <div class="ab-col-head">
-                  <h3 class="ab-card-title">${isZh ? '待外部取走便签' : 'Pending Outbox Notes'}</h3>
-                  <span class="ab-col-meta">${escapeHtml(String((s.recentOutbox || []).length))} ${isZh ? '条' : ''}</span>
-                </div>
-                ${renderRows(s.recentOutbox, isZh ? '发件箱目前为空，没有等待取走的便签。' : 'Outbox is empty.')}
-              </section>
               <section class="ab-col ab-col-archived">
                 <div class="ab-col-head">
                   <h3 class="ab-card-title">${isZh ? '最近已归档简报' : 'Recent Archived Briefs'}</h3>
                   <span class="ab-col-meta">${escapeHtml(String((s.recentArchived || []).length))} ${isZh ? '条' : ''}</span>
                 </div>
                 ${renderRows(s.recentArchived, isZh ? '暂无已归档简报。外部助手写入 inbox/ 后会出现在这里。' : 'No archived briefs yet.')}
+              </section>
+              <section class="ab-col ab-col-pending">
+                <div class="ab-col-head">
+                  <h3 class="ab-card-title">${isZh ? '待外部取走便签' : 'Pending Outbox Notes'}</h3>
+                  <span class="ab-col-meta">${escapeHtml(String((s.recentOutbox || []).length))} ${isZh ? '条' : ''}</span>
+                </div>
+                ${renderRows(s.recentOutbox, isZh ? '发件箱目前为空，没有等待取走的便签。' : 'Outbox is empty.')}
               </section>
             </div>
           `;
