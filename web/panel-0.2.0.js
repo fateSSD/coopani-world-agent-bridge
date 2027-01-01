@@ -53,6 +53,14 @@ function buildPromptText(bridgeDir, botName, isZh) {
   ].join('\n');
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function count(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : '—';
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -128,6 +136,8 @@ export default {
         const addresses = { desk: '', bot: '' };
         let registration = '', registering = false;
         let snapshot = null;
+        let refreshSeq = 0;
+        let refreshing = false;
         let lastSnapJson = '';
         let loadError = '';
         let detailsOpen = false;
@@ -198,15 +208,21 @@ export default {
           );
           const busy = savingDir || pickingDir;
 
+          const validRows = (rows) => Array.isArray(rows) ? rows.filter(isRecord).slice(0, 8) : [];
+          const archived = validRows(s.recentArchived);
+          const outbox = validRows(s.recentOutbox);
+          const listHint = isZh ? '仅展示最近 8 条可读的 .md / .txt 文件' : 'Up to 8 most recent readable .md / .txt files';
           const renderRows = (rows, emptyMsg) => {
-            if (!rows || rows.length === 0) {
+            if (rows.length === 0) {
               return `<div class="ab-empty">${escapeHtml(emptyMsg)}</div>`;
             }
             return `<ul class="ab-list">${rows.map((r) => `
               <li class="ab-list-item">
                 <div class="ab-list-main">
                   <span class="ab-note-title" title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</span>
-                  <span class="ab-note-meta">${escapeHtml(r.source)} · ${escapeHtml(String(r.chars))} ${isZh ? '字' : 'chars'}</span>
+                  <span class="ab-note-meta">${escapeHtml(!isZh && r.source === '外部工坊' ? 'External agent' : r.source)} · ${r.bytes != null
+                    ? `${escapeHtml(count(r.bytes))} ${isZh ? '字节' : 'bytes'}`
+                    : `${escapeHtml(count(r.chars))} ${isZh ? '字' : 'chars'}`}</span>
                 </div>
                 <div class="ab-list-sub">
                   <code class="ab-filename" title="${escapeHtml(r.filename)}">${escapeHtml(r.filename)}</code>
@@ -297,11 +313,11 @@ export default {
             <pre class="ab-pre" id="ab-prompt-pre">${escapeHtml(promptText)}</pre>
           `;
 
-          const inboxCount = Number(s.counts?.inbox ?? 0);
+          const inboxCount = count(s.counts?.inbox);
           const enInboxCount = (isWaiting) => inboxCount === 1
             ? (isWaiting ? '1 letter is waiting' : '1 letter remains')
             : (isWaiting ? `${inboxCount} letters are waiting` : `${inboxCount} letters remain`);
-          const quotaFull = Number.isFinite(Number(s.dailyInboundLimit)) && Number(s.dailyInboundLimit) > 0 && Number(s.dailyCount ?? 0) >= Number(s.dailyInboundLimit);
+          const quotaFull = count(s.dailyInboundLimit) > 0 && count(s.dailyCount) >= s.dailyInboundLimit;
           let inboxNoteText = '';
           let inboxNotePaused = false;
           if (inboxCount > 0) {
@@ -340,6 +356,9 @@ export default {
                 ? `还有 ${inboxCount} 封信等着收。文件写完后，桌宠会自动收信并归档。`
                 : `${enInboxCount(true)} to be picked up. Once finished writing, the companion collects and archives ${inboxCount === 1 ? 'it' : 'them'} automatically.`;
             }
+          } else if (quotaFull && !loadError && s.dirState === 'online') {
+            inboxNotePaused = true;
+            inboxNoteText = isZh ? '今日入站额度已满。新简报将直接归档。' : 'Today’s inline quota is full. New briefs will be archived directly.';
           }
           const inboxNoteHtml = inboxNoteText
             ? `<p class="ab-inbox-note${inboxNotePaused ? ' is-paused' : ''}" role="status">${escapeHtml(inboxNoteText)}</p>`
@@ -348,12 +367,12 @@ export default {
           const statsHtml = `
             <div class="ab-stats-wrap">
               <div class="ab-stats">
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '外部待收' : 'Inbound pending'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '桌宠已归档' : 'Pet archived'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待外部取' : 'Outbound waiting'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '外部已取走' : 'External picked up'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.inbox))}</div><div class="ab-stat-k">${isZh ? '外部待收' : 'Inbound pending'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.archived))}</div><div class="ab-stat-k">${isZh ? '桌宠已归档' : 'Pet archived'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.outbox))}</div><div class="ab-stat-k">${isZh ? '待外部取' : 'Outbound waiting'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.done))}</div><div class="ab-stat-k">${isZh ? '外部已取走' : 'External picked up'}</div></div>
                 <div class="ab-stat">
-                  <div class="ab-stat-v">${s.dailyCount}/${s.dailyInboundLimit}</div>
+                  <div class="ab-stat-v">${escapeHtml(count(s.dailyCount))}/${escapeHtml(count(s.dailyInboundLimit))}</div>
                   <div class="ab-stat-k">${isZh ? '今日额度' : 'Daily quota'}</div>
                 </div>
               </div>
@@ -366,16 +385,18 @@ export default {
               <section class="ab-col ab-col-archived">
                 <div class="ab-col-head">
                   <h3 class="ab-card-title">${isZh ? '最近已归档简报' : 'Recent Archived Briefs'}</h3>
-                  <span class="ab-col-meta">${escapeHtml(String((s.recentArchived || []).length))} ${isZh ? '条' : ''}</span>
+                  <span class="ab-col-meta">${escapeHtml(archived.length)} ${isZh ? '条' : ''}</span>
                 </div>
-                ${renderRows(s.recentArchived, isZh ? '暂无已归档简报。外部助手写入 inbox/ 后会出现在这里。' : 'No archived briefs yet.')}
+                <span class="ab-muted">${listHint}</span>
+                ${renderRows(archived, isZh ? '暂无可显示的已归档简报。' : 'No archived briefs to display.')}
               </section>
               <section class="ab-col ab-col-pending">
                 <div class="ab-col-head">
                   <h3 class="ab-card-title">${isZh ? '待外部取走便签' : 'Pending Outbox Notes'}</h3>
-                  <span class="ab-col-meta">${escapeHtml(String((s.recentOutbox || []).length))} ${isZh ? '条' : ''}</span>
+                  <span class="ab-col-meta">${escapeHtml(outbox.length)} ${isZh ? '条' : ''}</span>
                 </div>
-                ${renderRows(s.recentOutbox, isZh ? '发件箱目前为空，没有等待取走的便签。' : 'Outbox is empty.')}
+                <span class="ab-muted">${listHint}</span>
+                ${renderRows(outbox, isZh ? '暂无可显示的待取便签。' : 'No pending notes to display.')}
               </section>
             </div>
           `;
@@ -443,7 +464,7 @@ export default {
             ${s.dirState === 'conflict' ? `
               <div class="ab-banner ab-banner-err">
                 <strong>${isZh ? '检测到多宠共用同一目录：' : 'Shared folder conflict detected: '}</strong>
-                ${escapeHtml(s.dirProblem)}
+                ${escapeHtml(isZh ? s.dirProblem : `Collection paused. ${s.conflictBot || 'Another companion'} is using this folder. Choose a dedicated folder.`)}
               </div>
             ` : s.dirState === 'error' ? `
               <div class="ab-banner ab-banner-err">
@@ -451,7 +472,7 @@ export default {
               </div>
             ` : s.dirState !== 'online' ? `
               <div class="ab-banner ab-banner-info">
-                ${escapeHtml(s.dirProblem || (isZh ? '尚未绑定专属目录：先在下方选择或填写独立空目录（如 C:\\Demo\\pet-bridge），再复制接入指令。' : 'No folder bound yet: select or enter an empty dedicated folder below, then copy the agent instructions.'))}
+                ${escapeHtml((isZh && s.dirProblem) || (isZh ? '尚未绑定专属目录：先在下方选择或填写独立空目录（如 C:\\Demo\\pet-bridge），再复制接入指令。' : 'No folder bound yet: select or enter an empty dedicated folder below, then copy the agent instructions.'))}
               </div>
             ` : ''}
 
@@ -552,27 +573,39 @@ export default {
           return Boolean(activeEl && activeEl.getAttribute && ['dir-input', 'desk', 'bot'].includes(activeEl.getAttribute('data-role')));
         }
 
+        function checkedSnapshot(value) {
+          if (!isRecord(value)) throw new Error(isZh ? '状态数据无效，稍后将重试。' : 'Invalid status data. Retrying shortly.');
+          return value;
+        }
+
         async function refresh() {
-          if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+          if (refreshing || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+          const seq = ++refreshSeq;
+          refreshing = true;
           try {
             const next = await ctx.invoke('snapshot', []);
-            if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+            if (seq !== refreshSeq || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+            checkedSnapshot(next);
             const nextJson = JSON.stringify(next);
             if (nextJson === lastSnapJson && loadError === '') return;
             snapshot = next;
             lastSnapJson = nextJson;
             loadError = '';
           } catch (err) {
-            if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+            if (seq !== refreshSeq || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
             const msg = err instanceof Error ? err.message : String(err);
             if (msg === loadError) return;
             loadError = msg;
+          } finally {
+            if (seq === refreshSeq) refreshing = false;
           }
           render();
         }
 
         async function applyBridgeDir(nextDir) {
           if (isAborted() || savingDir) return;
+          ++refreshSeq;
+          refreshing = false;
           savingDir = true;
           dirFeedback = null;
           render();
@@ -580,19 +613,17 @@ export default {
             const res = await ctx.invoke('setBridgeDir', [nextDir]);
             if (isAborted()) return;
             if (res && res.ok) {
-              if (res.snapshot) {
-                snapshot = res.snapshot;
-                lastSnapJson = JSON.stringify(res.snapshot);
-              }
-              draftDir = res.bridgeDir || nextDir;
+              snapshot = checkedSnapshot(res.snapshot);
+              lastSnapJson = JSON.stringify(snapshot);
+              draftDir = res.bridgeDir || snapshot.bridgeDir || nextDir;
               dirDirty = false;
               loadError = '';
               if (res.unchanged) {
                 dirFeedback = {
                   tone: 'info',
                   msg: isZh
-                    ? `当前已经在用这个目录（${res.bridgeDir}）。`
-                    : `Already using this folder (${res.bridgeDir}).`,
+                    ? `当前已经在用这个目录（${draftDir}）。`
+                    : `Already using this folder (${draftDir}).`,
                 };
               } else {
                 const prevSuffix = res.previousDir
@@ -601,8 +632,8 @@ export default {
                 dirFeedback = {
                   tone: 'ok',
                   msg: isZh
-                    ? `已切换至新目录：${res.bridgeDir}${prevSuffix}`
-                    : `Switched to dedicated folder: ${res.bridgeDir}${prevSuffix}`,
+                    ? `已切换至新目录：${draftDir}${prevSuffix}`
+                    : `Switched to dedicated folder: ${draftDir}${prevSuffix}`,
                 };
               }
             } else {

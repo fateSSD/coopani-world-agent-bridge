@@ -68,8 +68,8 @@ async function start() {
       get('public').textContent = result.address;
       get('address').hidden = false;
       notice.textContent = '请先查看并保存个人密钥，再登记公开地址。';
-      get('make').disabled = false;
     } catch { finish(); }
+    finally { if (setup.isConnected) get('make').disabled = false; }
   };
   get('enter').onclick = async () => {
     get('enter').disabled = true;

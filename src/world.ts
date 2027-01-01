@@ -54,6 +54,7 @@ import {
   renameSyncWithRetry,
   sanitizeTitleSlug,
   suggestDedicatedBridgeDir,
+  textBoundary,
   tryCreateOwnerLockExclusive,
   validateBridgeDir,
   writeOwnerLock,
@@ -158,7 +159,17 @@ function readNoteBodyRange(
   size: number,
   offset: number,
   limit: number,
-): { ok: true; totalChars: number; slice: string } | { ok: false; error: string } {
+): { ok: true; totalChars: number; start: number; slice: string } | { ok: false; error: string } {
+  function page(text: string, base = 0, totalChars = text.length) {
+    const start = textBoundary(text, offset - base);
+    const end = textBoundary(text, start + limit);
+    // shortcut: 单簇超过页长时显式提示增大 limit，避免返回相同的续读位置。
+    if (end === start && offset < totalChars) {
+      return { ok: false as const, error: '单个字素簇超过本页上限，请增大 limit（最多 4000）或在本地查阅。' };
+    }
+    return { ok: true as const, totalChars, start: base + start, slice: text.slice(start, end) };
+  }
+
   if (size <= MAX_READ_BYTES) {
     const res = readBoundedFileSync(safePath, MAX_READ_BYTES);
     if (!res.ok) return res;
@@ -166,9 +177,7 @@ function readNoteBodyRange(
       return { ok: false, error: '文件含二进制字节（NUL 字节），拒绝作为纯文本输出。' };
     }
     const body = parseBriefDocument(res.buf.toString('utf8'), '').body;
-    const totalChars = body.length;
-    const slice = offset >= totalChars ? '' : body.slice(offset, offset + limit);
-    return { ok: true, totalChars, slice };
+    return page(body);
   }
 
   if (size > MAX_STREAM_BYTES) {
@@ -192,8 +201,8 @@ function readNoteBodyRange(
     let bodyIdx = 0;
     let lastNonWs = 0;
     let totalReadBytes = 0;
-    const sliceParts: string[] = [];
-    let sliceLen = 0;
+    let windowStart = 0;
+    let pageText = '';
 
     const pushBodyText = (rawText: string) => {
       if (!rawText) return;
@@ -205,13 +214,12 @@ function readNoteBodyRange(
       }
       const chunkStart = bodyIdx;
       const chunkEnd = chunkStart + text.length;
-      if (sliceLen < limit && chunkEnd > offset) {
-        const takeFrom = Math.max(0, offset - chunkStart);
-        const takeTo = Math.min(text.length, takeFrom + (limit - sliceLen));
-        if (takeTo > takeFrom) {
-          const piece = text.slice(takeFrom, takeTo);
-          sliceParts.push(piece);
-          sliceLen += piece.length;
+      // 页首可能在跨块字素簇内，页尾还需下一个码点才能判断是否断开。
+      if (chunkStart <= offset + limit) {
+        pageText += text;
+        if (chunkEnd <= offset) {
+          pageText = pageText.slice(textBoundary(pageText, pageText.length - 1));
+          windowStart = chunkEnd - pageText.length;
         }
       }
       let j = text.length - 1;
@@ -292,24 +300,14 @@ function readNoteBodyRange(
       headerBuf += tailDecoded;
       if (headerBuf.startsWith('\uFEFF')) headerBuf = headerBuf.slice(1);
       if (headerBuf.startsWith('---\n')) {
-        const parsed = parseBriefDocument(headerBuf, '');
-        return {
-          ok: true,
-          totalChars: parsed.body.length,
-          slice: offset >= parsed.body.length ? '' : parsed.body.slice(offset, offset + limit),
-        };
+        return page(parseBriefDocument(headerBuf, '').body);
       }
       pushBodyText(headerBuf);
     } else if (tailDecoded) {
       pushBodyText(tailDecoded);
     }
 
-    const totalChars = lastNonWs;
-    if (offset >= totalChars) {
-      return { ok: true, totalChars, slice: '' };
-    }
-    const maxLen = Math.min(limit, Math.max(0, totalChars - offset));
-    return { ok: true, totalChars, slice: sliceParts.join('').slice(0, maxLen) };
+    return page(pageText.slice(0, Math.max(0, lastNonWs - windowStart)), windowStart, lastNonWs);
   } catch (err) {
     return { ok: false, error: `读取文件失败：${err instanceof Error ? err.message : String(err)}` };
   } finally {
@@ -446,7 +444,8 @@ export interface NoteMetadata {
   filename: string;
   title: string;
   source: string;
-  chars: number;
+  chars?: number;
+  bytes?: number;
   mtimeMs: number;
   mtimeLabel: string;
 }
@@ -677,13 +676,13 @@ export class AgentBridgeWorld implements World {
   }
 
   private effectiveMaxInlineChars(): number {
-    const n = Number(this.cfg.maxInlineChars);
+    const n = this.cfg.maxInlineChars;
     if (!Number.isFinite(n)) return 1500;
     return Math.min(8000, Math.max(200, Math.floor(n)));
   }
 
   private effectiveDailyLimit(): number {
-    const n = Number(this.cfg.dailyInboundLimit);
+    const n = this.cfg.dailyInboundLimit;
     if (!Number.isFinite(n)) return 30;
     return Math.min(500, Math.max(1, Math.floor(n)));
   }
@@ -1248,7 +1247,7 @@ export class AgentBridgeWorld implements World {
       const res = await this.push(
         'agent-bridge.warn',
         `bridge:warn:warn-limit-${today}`,
-        `[工坊传书] 今日告警通知已达 ${MAX_DAILY_WARN_EVENTS} 条上限，后续非文本/空/超大异常文件将静默直接归档至 archived/，避免重复打扰。`,
+        `[工坊传书] 今日告警通知已达 ${MAX_DAILY_WARN_EVENTS} 条上限，后续非文本/空/超大异常文件将静默归档，避免重复打扰。`,
         'piggyback',
       );
       if (res.status === 'delivered') {
@@ -1310,15 +1309,15 @@ export class AgentBridgeWorld implements World {
         fullPath,
         archivedName,
         track,
-        `[工坊传书] 收件箱收到非文本/不支持的文件 ${filename}（仅支持 .md / .txt 纯文本），已跳过正文解析并归档至 archived/${archivedName}。`,
+        `[工坊传书] 收件箱收到非文本/不支持的文件 ${filename}（仅支持 .md / .txt 纯文本），已跳过正文解析，文件待归档。`,
       );
     }
 
     if (fileSize > MAX_READ_BYTES) {
       const archivedName = this.allocateArchivedUnique(dirs.archived, filename, dirKey);
       const oversizeHint = fileSize > MAX_STREAM_BYTES
-        ? `[工坊传书] 收件箱简报 ${filename} 体积过大（${fileSize} 字节，已超过 ${Math.round(MAX_STREAM_BYTES / 1024 / 1024)}MB 极限），无法通过 bridge_read_note 在线分段读取，已直接归档至 archived/${archivedName}（请拆分后再传或本地查阅）。`
-        : `[工坊传书] 收件箱简报 ${filename} 体积过大（${fileSize} 字节，超过 2MB 直出上限），已归档至 archived/${archivedName}，请改用 bridge_read_note 分段读取。`;
+        ? `[工坊传书] 收件箱简报 ${filename} 体积过大（${fileSize} 字节，已超过 ${Math.round(MAX_STREAM_BYTES / 1024 / 1024)}MB 极限），无法通过 bridge_read_note 在线分段读取，文件待归档，请拆分后再传或本地查阅。`
+        : `[工坊传书] 收件箱简报 ${filename} 体积过大（${fileSize} 字节，超过 2MB 直出上限），文件待归档。归档后请用 bridge_list_archive 确认文件名，再用 bridge_read_note 分段读取。`;
       return this.handlePushAndArchiveWarn(
         dirs,
         dirKey,
@@ -1346,7 +1345,7 @@ export class AgentBridgeWorld implements World {
         fullPath,
         archivedName,
         track,
-        `[工坊传书] 文件 ${filename} 检测到二进制字节内容（NUL 字节），信箱仅读取纯文本与 Markdown，已跳过正文并归档至 archived/${archivedName}。`,
+        `[工坊传书] 文件 ${filename} 检测到二进制字节内容（NUL 字节），信箱仅读取纯文本与 Markdown，已跳过正文，文件待归档。`,
       );
     }
 
@@ -1363,7 +1362,7 @@ export class AgentBridgeWorld implements World {
         fullPath,
         archivedName,
         track,
-        `[工坊传书] 收件箱文件 ${filename} 正文为空，已跳过并归档至 archived/${archivedName}。`,
+        `[工坊传书] 收件箱文件 ${filename} 正文为空，文件待归档。`,
       );
     }
 
@@ -1387,7 +1386,7 @@ export class AgentBridgeWorld implements World {
         const warnRes = await this.push(
           'agent-bridge.warn',
           `bridge:warn:daily-limit-${today}`,
-          `[工坊传书] 今日入站简报已达 ${limit} 篇上限，后续新到达的简报将直接归档至 archived/（本次：${archivedName}），可通过 bridge_list_archive 查看。`,
+          `[工坊传书] 今日入站简报已达 ${limit} 篇上限，本次收件 ${filename} 待归档。后续简报将直接归档，可通过 bridge_list_archive 查看。`,
           'piggyback',
         );
         if (warnRes.status === 'hidden') return 'hidden';
@@ -1422,10 +1421,10 @@ export class AgentBridgeWorld implements World {
 
     let eventText: string;
     if (totalChars > maxInline) {
-      const truncatedBody = parsed.body.slice(0, maxInline);
-      eventText = `[工坊传书] 收到来自 ${parsed.source} 的简报《${parsed.title}》（${timeLabel}），因正文共 ${totalChars} 字超过单篇 ${maxInline} 字上限，以下仅展示前段：${truncatedBody}…（完整内容已归档至 archived/${archivedName}，可按需调用 bridge_read_note(box="archived", filename="${archivedName}", offset=${maxInline}) 继续读取）`;
+      const truncatedBody = parsed.body.slice(0, textBoundary(parsed.body, maxInline));
+      eventText = `[工坊传书] 收到来自 ${parsed.source} 的简报《${parsed.title}》（${timeLabel}），因正文共 ${totalChars} 字超过单篇 ${maxInline} 字上限，以下仅展示前段：${truncatedBody}…（文件待归档。归档后请用 bridge_list_archive 确认文件名，再用 bridge_read_note 从 offset=${truncatedBody.length} 继续读取）`;
     } else {
-      eventText = `[工坊传书] 收到来自 ${parsed.source} 的简报《${parsed.title}》（${timeLabel}）：${parsed.body}（已归档至 archived/${archivedName}）`;
+      eventText = `[工坊传书] 收到来自 ${parsed.source} 的简报《${parsed.title}》（${timeLabel}）：${parsed.body}（文件待归档）`;
     }
 
     const pushRes = await this.push(
@@ -1630,7 +1629,7 @@ export class AgentBridgeWorld implements World {
       if (!this.ensureOwnership(validation.dir)) {
         return {
           ok: false,
-          error: `交换目录正被另一只桌宠「${this.ownerConflict?.botName || '其他桌宠'}」占用，已自动暂停读写。请打开面板切换本宠专属目录。`,
+          error: `交换目录正被另一只桌宠「${this.ownerConflict?.botName || '未命名桌宠'}」占用，已自动暂停读写。请打开面板切换本宠专属目录。`,
         };
       }
     } else {
@@ -1638,7 +1637,7 @@ export class AgentBridgeWorld implements World {
       if (isForeignActiveOwner(lock, this.myOwnerId, this.now().getTime(), this.ownerLeaseMs)) {
         return {
           ok: false,
-          error: `交换目录正被另一只桌宠「${lock?.botName || '其他桌宠'}」占用，已暂停读写。`,
+          error: `交换目录正被另一只桌宠「${lock?.botName || '未命名桌宠'}」占用，已暂停读写。`,
         };
       }
     }
@@ -1745,8 +1744,8 @@ export class AgentBridgeWorld implements World {
           rows.push({
             filename: item.filename,
             title: head.title,
-            source: `${head.source}·大文件`,
-            chars: item.size,
+            source: head.source,
+            bytes: item.size,
             mtimeMs: item.mtimeMs,
             mtimeLabel: localTimeLabel(new Date(item.mtimeMs)),
           });
@@ -1790,7 +1789,7 @@ export class AgentBridgeWorld implements World {
     }
 
     const lines = items.map(
-      (item, i) => `${i + 1}. ${item.filename} | ${item.mtimeLabel} | 《${item.title}》 (${item.source}, ${item.chars} 字)`,
+      (item, i) => `${i + 1}. ${item.filename} | ${item.mtimeLabel} | 《${item.title}》 (${item.source}${item.bytes != null ? `·大文件, ${item.bytes} 字节` : `, ${item.chars} 字`})`,
     );
     return {
       text: `信箱 ${box}/（按时间倒序，共返回 ${items.length} 条元数据，不含正文）：\n${lines.join('\n')}`,
@@ -1799,7 +1798,7 @@ export class AgentBridgeWorld implements World {
 
   private async handleReadNote(args: Record<string, unknown>): Promise<ToolOutcome> {
     const rawBox = typeof args?.box === 'string' ? args.box.trim() : '';
-    const filename = typeof args?.filename === 'string' ? args.filename.trim() : '';
+    const filename = typeof args?.filename === 'string' ? args.filename : '';
     if (rawBox !== 'archived' && rawBox !== 'outbox' && rawBox !== 'done') {
       return {
         text: '读取失败：box 必须是 archived、outbox 或 done 之一。',
@@ -1882,12 +1881,12 @@ export class AgentBridgeWorld implements World {
       };
     }
 
-    const nextOffset = offset + range.slice.length;
+    const nextOffset = range.start + range.slice.length;
     const remainingChars = Math.max(0, totalChars - nextOffset);
 
     return {
       text: [
-        `[${rawBox}/${filename}] 区间 ${offset}–${nextOffset} / 共 ${totalChars} 字（剩余 ${remainingChars} 字）：`,
+        `[${rawBox}/${filename}] 区间 ${range.start}–${nextOffset} / 共 ${totalChars} 字（剩余 ${remainingChars} 字）：`,
         '',
         range.slice,
         remainingChars > 0 ? `\n[提示] 还有 ${remainingChars} 字未读，下次可传 offset=${nextOffset} 继续读取。` : '\n[已读完全文]',
@@ -1925,7 +1924,7 @@ export class AgentBridgeWorld implements World {
               state: 'error',
               hint: isZh
                 ? `${this.dirStatus.reason} 请去「设置」/ 面板里改填一个可写的独立目录。`
-                : `${this.dirStatus.reason} Fix bridgeDir in Settings or Panel.`,
+                : `${this.dirStatus.reasonEn ?? this.dirStatus.reason} Fix bridgeDir in Settings or Panel.`,
             }
         : {
             label: isZh ? '信箱目录' : 'Mailbox Dir',
@@ -1970,7 +1969,7 @@ export class AgentBridgeWorld implements World {
     }
   }
 
-  private buildSnapshot() {
+  private buildSnapshot(isZh = true) {
     if (!this.stateLoaded) {
       this.loadState();
     }
@@ -2010,7 +2009,7 @@ export class AgentBridgeWorld implements World {
     const dirState = this.ownerConflict ? 'conflict' : (v.ok ? 'online' : v.state);
     const dirProblem = this.ownerConflict
       ? `检测到另一只桌宠「${this.ownerConflict.botName}」正在占用该目录，已自动暂停消费以防抢信，请为本宠切换或一键新建独立目录。`
-      : (v.ok ? '' : v.reason);
+      : (v.ok ? '' : isZh ? v.reason : v.reasonEn ?? v.reason);
 
     return {
       version: PKG_VERSION,
@@ -2032,7 +2031,7 @@ export class AgentBridgeWorld implements World {
     };
   }
 
-  private async handleSetBridgeDir(args: unknown[]): Promise<{
+  private async handleSetBridgeDir(args: unknown[], isZh: boolean): Promise<{
     ok: boolean;
     error?: string;
     bridgeDir?: string;
@@ -2061,14 +2060,14 @@ export class AgentBridgeWorld implements World {
 
     const res = validateBridgeDir(rawDir, this.forbiddenDirs());
     if (!res.ok) {
-      return { ok: false, error: res.reason };
+      return { ok: false, error: isZh ? res.reason : res.reasonEn ?? res.reason };
     }
 
     const lock = readOwnerLock(res.dir);
     if (isForeignActiveOwner(lock, this.myOwnerId, this.now().getTime(), this.ownerLeaseMs)) {
       return {
         ok: false,
-        error: `目录正被另一只桌宠「${lock?.botName || '其他桌宠'}」占用，请换一个独立文件夹。`,
+        error: `目录正被另一只桌宠「${lock?.botName || '未命名桌宠'}」占用，请换一个独立文件夹。`,
       };
     }
 
@@ -2082,7 +2081,7 @@ export class AgentBridgeWorld implements World {
         const conflict = this.ownerConflict as { botName?: string } | null;
         return {
           ok: false,
-          error: `目录正被另一只桌宠「${conflict?.botName || '其他桌宠'}」占用，无法保留当前锁定。`,
+          error: `目录正被另一只桌宠「${conflict?.botName || '未命名桌宠'}」占用，无法保留当前锁定。`,
         };
       }
       if (!this.state.knownDoneInitialized || this.state.knownDoneDir !== newDirKey) {
@@ -2100,7 +2099,7 @@ export class AgentBridgeWorld implements World {
     if (this.host && !this.ensureOwnership(res.dir)) {
       return {
         ok: false,
-        error: `目录锁定失败（可能正被另一只桌宠「${this.ownerConflict?.botName || '其他桌宠'}」占用），请换一个独立文件夹。`,
+        error: `目录锁定失败（可能正被另一只桌宠「${this.ownerConflict?.botName || '未命名桌宠'}」占用），请换一个独立文件夹。`,
       };
     }
 
@@ -2161,7 +2160,7 @@ export class AgentBridgeWorld implements World {
           throw new Error(`未知面板：${panel}`);
         }
         if (method === 'snapshot' || method === '') {
-          return this.buildSnapshot();
+          return this.buildSnapshot(isZh);
         }
         if (method === 'registerBox') {
           const addresses = Array.isArray(args) && args.length === 1 ? args[0] : null;
@@ -2177,7 +2176,7 @@ export class AgentBridgeWorld implements World {
           }
         }
         if (method === 'setBridgeDir') {
-          return this.handleSetBridgeDir(args ?? []);
+          return this.handleSetBridgeDir(args ?? [], isZh);
         }
         throw new Error(`没有这个方法：${method}`);
       },

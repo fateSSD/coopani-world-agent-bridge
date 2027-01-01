@@ -92,13 +92,13 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Character offset to start reading from. Defaults to 0."
+            "description": "UTF-16 offset in the normalized body. Defaults to 0. Use the continuation offset returned by the previous page."
           },
           "limit": {
             "type": "integer",
             "minimum": 100,
             "maximum": 4000,
-            "description": "Maximum characters to return in this page (100-4000). Defaults to 1500."
+            "description": "Maximum UTF-16 units in this page (100-4000). Defaults to 1500. Pages end at a grapheme boundary."
           }
         }
       },
@@ -115,8 +115,8 @@
     {
       "type": "agent-bridge.inbox",
       "description": {
-        "zh": "外部 AI 编程工坊投递的新简报已到达并归档；默认 debounce 投递，frontmatter 显式声明 priority: urgent 且允许时升级为 flush。",
-        "en": "A new brief from an external coding agent arrived and was archived; debounce by default, or flush when priority: urgent is set and allowed."
+        "zh": "外部 AI 编程工坊投递的新简报已到达，待归档。默认 debounce 投递，frontmatter 显式声明 priority: urgent 且允许时升级为 flush。",
+        "en": "A new brief arrived from an external coding agent. Archiving is pending. Delivery uses debounce by default, or flush when priority: urgent is set and allowed."
       },
       "trigger": "debounce"
     },

@@ -24,7 +24,7 @@ export interface BridgeDirs {
 
 export type DirValidationResult =
   | { ok: true; dir: string; dirs: BridgeDirs }
-  | { ok: false; state: 'unconfigured' | 'error'; reason: string };
+  | { ok: false; state: 'unconfigured' | 'error'; reason: string; reasonEn?: string };
 
 /** 本地时区 ISO 8601 字符串（带 ±HH:MM 偏移），禁止用 UTC toISOString()。 */
 export function localIso(d: Date = new Date()): string {
@@ -117,6 +117,15 @@ export function pathsOverlap(a: string, b: string): boolean {
   return na.startsWith(bPrefix) || nb.startsWith(aPrefix);
 }
 
+function invalidDirectory(path: string, link: boolean): DirValidationResult {
+  return {
+    ok: false,
+    state: 'error',
+    reason: link ? `交换目录或其子目录不允许为符号链接/挂载点：${path}` : `需要文件夹，此路径不是目录：${path}`,
+    reasonEn: link ? `Symbolic links and junctions are not allowed here: ${path}` : `Expected a folder at ${path}`,
+  };
+}
+
 /**
  * 校验并初始化独立的本地交换目录：
  * - 拒绝空值、相对路径、Windows \\.\ 与非常规 \\?\、与宿主/dataDir/工作区重合或互相包含的路径；
@@ -199,11 +208,7 @@ export function validateBridgeDir(rawDir: string, forbiddenDirs: readonly string
         throw err;
       }
       if (st.isSymbolicLink() || !st.isDirectory()) {
-        return {
-          ok: false,
-          state: 'error',
-          reason: `交换目录或其子目录不允许为符号链接/挂载点：${d}`,
-        };
+        return invalidDirectory(d, st.isSymbolicLink());
       }
       const realD = normForCompare(d);
       if (d === dirs.root) {
@@ -236,11 +241,7 @@ export function validateBridgeDir(rawDir: string, forbiddenDirs: readonly string
     for (const d of allDirs) {
       const st = lstatSync(d);
       if (st.isSymbolicLink() || !st.isDirectory()) {
-        return {
-          ok: false,
-          state: 'error',
-          reason: `交换目录或其子目录不允许为符号链接/挂载点：${d}`,
-        };
+        return invalidDirectory(d, st.isSymbolicLink());
       }
       const realD = normForCompare(d);
       if (d !== dirs.root && !realD.startsWith(rootPrefix)) {
@@ -285,8 +286,8 @@ export function assertSafeFilename(boxDir: string, filename: string): string {
   if (typeof filename !== 'string' || !filename.trim()) {
     throw new Error('filename 不能为空。');
   }
-  if (filename !== filename.trim() || /[. ]$/.test(filename) || /[\u0000-\u001f]/.test(filename)) {
-    throw new Error(`非法文件名：${filename}（禁止首尾空白、结尾点号或控制字符）。`);
+  if (filename !== filename.trimEnd() || /[. ]$/.test(filename) || /[\u0000-\u001f]/.test(filename)) {
+    throw new Error(`非法文件名：${filename}（禁止尾部空白、结尾点号或控制字符）。`);
   }
   const name = filename;
   if (
@@ -295,7 +296,7 @@ export function assertSafeFilename(boxDir: string, filename: string): string {
     || name.includes(':')
     || name === '.'
     || name === '..'
-    || name.startsWith('.')
+    || name.trimStart().startsWith('.')
     || /^[A-Za-z]:/.test(name)
   ) {
     throw new Error(`非法文件名：${filename}（仅允许当前信箱内的纯文件名，禁止路径分隔符、冒号或越界符）。`);
@@ -325,7 +326,7 @@ export function assertSafeFilename(boxDir: string, filename: string): string {
 export function isTempFileName(name: string): boolean {
   const lower = name.toLowerCase();
   return (
-    name.startsWith('.')
+    name.trimStart().startsWith('.')
     || lower.endsWith('.tmp')
     || lower.endsWith('.part')
     || lower.endsWith('.crdownload')
@@ -347,6 +348,15 @@ export function hasBinaryBytes(buf: Buffer): boolean {
   return false;
 }
 
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+// shortcut: 无 Segmenter 时仅保留完整码点，若需在旧运行时保护组合字符则需补充分段实现。
+export function textBoundary(text: string, index: number): number {
+  if (index <= 0) return 0;
+  if (index >= text.length) return text.length;
+  return graphemes?.segment(text).containing(index)?.index ?? (text.codePointAt(index - 1)! > 0xffff ? index - 1 : index);
+}
+
 export function sanitizeTitleSlug(title: string): string {
   const cleaned = title
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
@@ -356,14 +366,14 @@ export function sanitizeTitleSlug(title: string): string {
     .replace(/-{2,}/g, '-')
     .replace(/^[.-]+|[.-]+$/g, '');
   if (!cleaned) return 'note';
-  return cleaned.slice(0, 48).replace(/^[.-]+|[.-]+$/g, '') || 'note';
+  return cleaned.slice(0, textBoundary(cleaned, 48)).replace(/^[.-]+|[.-]+$/g, '') || 'note';
 }
 
 /** 构造稳定可控长度的 senderKey，超长文件名走独立 :h: 前缀避免与短名冲突。 */
 export function buildSenderKey(prefix: string, filename: string): string {
   if (filename.length <= 64) return `${prefix}:${filename}`;
   const hash = createHash('sha256').update(filename).digest('hex').slice(0, 12);
-  return `${prefix}:h:${filename.slice(0, 32)}-${hash}`;
+  return `${prefix}:h:${filename.slice(0, textBoundary(filename, 32))}-${hash}`;
 }
 
 /** 在目标目录分配不重名的文件名（重名时追加 -2, -3...）。 */
