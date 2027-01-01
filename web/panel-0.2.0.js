@@ -100,7 +100,7 @@ function buildDiagnostics(snap) {
     `coopani-world-agent-bridge v${snap.version || '0.2.0'}`,
     `dirState: ${snap.dirState}`,
     `counts: inbox=${snap.counts?.inbox ?? 0} archived=${snap.counts?.archived ?? 0} outbox=${snap.counts?.outbox ?? 0} done=${snap.counts?.done ?? 0}`,
-    `dailyQuota: ${snap.dailyCount ?? 0}/${snap.dailyInboundLimit ?? 30}`,
+    `dailyQuota: ${snap.stateDirtyBlocked ? 'unverifiable' : count(snap.dailyCount)}/${count(snap.dailyInboundLimit)}`,
     `maxInlineChars: ${snap.maxInlineChars ?? 1500}`,
     `allowUrgentFlush: ${snap.allowUrgentFlush !== false}`,
     `stateDirtyBlocked: ${Boolean(snap.stateDirtyBlocked)}`,
@@ -317,7 +317,7 @@ export default {
           const enInboxCount = (isWaiting) => inboxCount === 1
             ? (isWaiting ? '1 letter is waiting' : '1 letter remains')
             : (isWaiting ? `${inboxCount} letters are waiting` : `${inboxCount} letters remain`);
-          const quotaFull = count(s.dailyInboundLimit) > 0 && count(s.dailyCount) >= s.dailyInboundLimit;
+          const quotaFull = !s.stateDirtyBlocked && count(s.dailyInboundLimit) > 0 && count(s.dailyCount) >= s.dailyInboundLimit;
           let inboxNoteText = '';
           let inboxNotePaused = false;
           if (inboxCount > 0) {
@@ -339,8 +339,8 @@ export default {
             } else if (s.stateDirtyBlocked) {
               inboxNotePaused = true;
               inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。状态文件读取异常，为免覆盖记录暂不保证正常归档，修复后请核对。`
-                : `${enInboxCount(false)} in the inbox. The state file could not be read, so safe archiving is paused until repaired.`;
+                ? `还有 ${inboxCount} 封信留在收件箱。自动投递与归档已暂停。`
+                : `${enInboxCount(false)} in the inbox. Automatic delivery and archiving are paused.`;
             } else if (s.dirState !== 'online') {
               inboxNotePaused = true;
               inboxNoteText = isZh
@@ -372,7 +372,9 @@ export default {
                 <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.outbox))}</div><div class="ab-stat-k">${isZh ? '待外部取' : 'Outbound waiting'}</div></div>
                 <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.done))}</div><div class="ab-stat-k">${isZh ? '外部已取走' : 'External picked up'}</div></div>
                 <div class="ab-stat">
-                  <div class="ab-stat-v">${escapeHtml(count(s.dailyCount))}/${escapeHtml(count(s.dailyInboundLimit))}</div>
+                  <div class="ab-stat-v">${s.stateDirtyBlocked
+                    ? `<small>${isZh ? '无法核实' : 'unverifiable'}</small>`
+                    : `${escapeHtml(count(s.dailyCount))}/${escapeHtml(count(s.dailyInboundLimit))}`}</div>
                   <div class="ab-stat-k">${isZh ? '今日额度' : 'Daily quota'}</div>
                 </div>
               </div>
@@ -456,8 +458,11 @@ export default {
             ${s.stateDirtyBlocked ? `
               <div class="ab-banner ab-banner-err">
                 ${escapeHtml(isZh
-                  ? '状态文件 agent-bridge-state.json 解析失败，已保留原文件未覆写，请检查后恢复。'
-                  : 'Failed to parse agent-bridge-state.json; original file was preserved unmodified.')}
+                  ? '今日额度无法核实。已暂停自动投递与归档，原件留在待收目录。请修复 agent-bridge-state.json，校验通过后将自动恢复。'
+                  : 'Daily quota unverifiable. Automatic delivery and archiving are paused. Originals stay in the inbox. Repair agent-bridge-state.json to resume after validation.')}
+                ${Number.isSafeInteger(s.lastKnownDailyCount) ? escapeHtml(isZh
+                  ? `今日已确认投递 ${s.lastKnownDailyCount} 篇。`
+                  : `Confirmed deliveries today: ${s.lastKnownDailyCount}.`) : ''}
               </div>
             ` : ''}
 
@@ -514,16 +519,16 @@ export default {
                 <summary>${isZh ? '扩展名旁边那两盏灯怎么看？' : 'Status Lamps Guide'}</summary>
                 <div class="ab-details-body">
                   <ul class="ab-lamp-guide">
-                    <li><strong>${isZh ? '绿灯' : 'Green'}</strong>：${isZh ? '本宠独占交换目录且轮询心跳正常。' : 'Dedicated folder writable and poller running normally.'}</li>
+                    <li><strong>${isZh ? '绿灯' : 'Green'}</strong>：${isZh ? '第一盏表示信箱目录可用，第二盏表示轮询正常。' : 'The first lamp shows folder availability. The second shows poller status.'}</li>
                     <li><strong>${isZh ? '灰灯' : 'Gray'}</strong>：${isZh ? '尚未填写 bridgeDir 或未启用，属于正常待命。' : 'Unconfigured or idle; no action needed unless you want to enable it.'}</li>
-                    <li><strong>${isZh ? '红灯' : 'Red'}</strong>：${isZh ? '目录不可写、路径与宿主冲突、或多只桌宠共用同一目录已触发冲突保护。' : 'Directory error, host path overlap, or multi-companion folder conflict.'}</li>
+                    <li><strong>${isZh ? '红灯' : 'Red'}</strong>：${isZh ? '第一盏提示目录异常或占用冲突。第二盏提示轮询异常或收信暂停。' : 'The first lamp flags folder errors or conflicts. The second flags a stalled poller or paused collection.'}</li>
                   </ul>
                   <p class="ab-muted">${isZh
-                    ? '收信节奏：目录正常在线时，扩展每 2 秒轮询一次 from-agent/inbox/，文件写入稳定约 1.2 秒后自动投递给桌宠并在送达后移入「已归档」（面板仅计数量，不展开待收正文）。'
-                    : 'Inbox timing: when online, the extension polls from-agent/inbox/ every 2s and delivers files after ~1.2s of write stability before moving them to Archived (count only; pending letters are not listed).'}</p>
+                    ? '收信节奏：目录可用且状态校验通过时，扩展每 2 秒轮询一次 from-agent/inbox/，文件写入稳定约 1.2 秒后自动投递给桌宠并在送达后移入「已归档」（面板仅计数量，不展开待收正文）。'
+                    : 'Inbox timing: when the folder and state are ready, the extension polls from-agent/inbox/ every 2s and delivers files after ~1.2s of write stability before moving them to Archived (count only; pending letters are not listed).'}</p>
                   <p class="ab-muted">${isZh
-                    ? '暂停与异常：未配置、目录出错或不可读写、多宠共用冲突、状态文件解析失败或刷新失败时，均不会自动承诺收信；今日入站额度用满后，新简报会直接归档。'
-                    : 'Pauses & limits: automatic collection is not guaranteed while unconfigured, on folder/read-write errors, shared-folder conflicts, state-file parse errors, or refresh failures; once the daily quota is full, new briefs are archived directly.'}</p>
+                    ? '状态文件异常时，暂停自动投递与归档，原件留在待收目录。恢复正常后，若今日额度已满，新简报将直接归档。'
+                    : 'Invalid state pauses delivery and archiving. Originals stay in the inbox. After recovery, new briefs go directly to the archive if the daily quota is full.'}</p>
                 </div>
               </details>
             </div>

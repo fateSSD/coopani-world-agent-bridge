@@ -1,37 +1,47 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import {
-  AGENT_BRIDGE_DEFAULTS, AgentBridgeWorld, bridgeDirs, buildSenderKey, sanitizeTitleSlug, validateBridgeDir,
+  AGENT_BRIDGE_DEFAULTS, AgentBridgeWorld, bridgeDirs, buildSenderKey, localDateKey, sanitizeTitleSlug, validateBridgeDir,
 } from '../src/index.ts';
 import panel from '../web/panel-0.2.0.js';
 
-async function mailbox(t) {
+async function mailbox(t, initial) {
   const base = mkdtempSync(join(tmpdir(), 'bridge-roundtrip-'));
   const dirs = bridgeDirs(join(base, 'mail'));
   const cfg = { ...AGENT_BRIDGE_DEFAULTS(), enabled: true, bridgeDir: dirs.root, maxInlineChars: 200 };
   const dataDir = join(base, 'data');
   mkdirSync(dataDir);
-  const world = new AgentBridgeWorld({
+  const statePath = join(dataDir, 'agent-bridge-state.json');
+  if (initial != null) writeFileSync(statePath, initial);
+  const options = {
     cfg, dataDir, botDir: join(base, 'bot'), packageDir: process.cwd(), repoRoot: process.cwd(),
     botName: 'Test', stableMs: 0, pollMs: 3600000,
-  });
+  };
+  let world = new AgentBridgeWorld(options);
   const events = [];
   t.after(async () => {
     await world.stop();
     assert.equal(dirname(resolve(base)), resolve(tmpdir()));
     rmSync(base, { recursive: true, force: true });
   });
-  await world.start({
+  const host = {
     log: { info() {}, warn() {} }, withdrawPending: () => true,
     pushEvent(e) { const entry = { ...e, cursor: events.length + 1 }; events.push(entry); return entry; },
-  });
+  };
+  await world.start(host);
+  async function restart() {
+    await world.stop();
+    world = new AgentBridgeWorld(options);
+    await world.start(host);
+    return world;
+  }
   const snapshot = () => world.webUi('zh').invoke('main', 'snapshot', []);
   const tools = Object.fromEntries(world.tools().map(tool => [tool.name, tool.handler]));
-  return { world, cfg, dirs, events, snapshot, tools };
+  return { world, cfg, dirs, events, snapshot, tools, statePath, restart };
 }
 
 const family = '👨‍👩‍👧‍👦';
@@ -167,6 +177,105 @@ test('single poll in flight, delayed snapshot cannot roll a directory change bac
   pending.resolve(old);
   await flush();
   assert.match(view.innerHTML, /value="new-dir"/);
+});
+
+test('unverifiable quota pauses both kinds of delivery and preserves originals through restart', async t => {
+  const bad = '{broken';
+  const box = await mailbox(t, bad);
+  const { events, dirs, snapshot, statePath } = box;
+  const file = join(dirs.inbox, '保留.md');
+  writeFileSync(file, '原件');
+  writeFileSync(join(dirs.done, '回执.md'), '已取走');
+  await box.world.tick();
+  await box.world.tick();
+  const snap = await snapshot();
+  assert.equal(snap.stateDirtyBlocked, true);
+  assert.equal(snap.dailyCount, null);
+  assert.equal(snap.lastKnownDailyCount, undefined);
+  assert.equal(readFileSync(statePath, 'utf8'), bad);
+  for (const lang of ['zh', 'en']) {
+    const lamps = box.world.webUi(lang).lamps;
+    assert.deepEqual(lamps.map(l => l.state), ['online', 'error']);
+    assert.match(lamps[1].hint, /无法核实|unverifiable/);
+    const panel = mountPanel(async () => snap, lang);
+    await flush();
+    assert.match(panel.innerHTML, /无法核实|unverifiable/);
+    assert.doesNotMatch(panel.innerHTML, /0\/30/);
+  }
+
+  rmSync(statePath);
+  const world = await box.restart();
+  assert.equal((await snapshot()).stateDirtyBlocked, true);
+  assert.equal(existsSync(statePath), false);
+  const good = { schema: 1, dailyDate: localDateKey(), dailyCount: 7, knownDone: [] };
+  for (const invalid of [{}, { dailyCount: null }, { dailyCount: false }, { dailyCount: -1 },
+    { dailyCount: 1.5 }, { dailyDate: '2025-02-29' }, { dailyDate: '2000-01-01' }, { inFlightPushed: { '保留.md': {} } }]) {
+    const raw = JSON.stringify(Object.keys(invalid).length ? { ...good, ...invalid } : invalid);
+    writeFileSync(statePath, raw);
+    await world.tick();
+    assert.equal((await snapshot()).stateDirtyBlocked, true);
+    assert.equal(readFileSync(statePath, 'utf8'), raw);
+  }
+  assert.equal(events.length, 0);
+  assert.equal(readFileSync(file, 'utf8'), '原件');
+  assert.deepEqual(readdirSync(dirs.archived), []);
+  writeFileSync(statePath, JSON.stringify(good));
+  await world.tick();
+  await world.tick();
+  assert.equal(events.length, 1);
+  assert.equal((await snapshot()).dailyCount, 7);
+  assert.deepEqual(world.webUi('en').lamps.map(l => l.state), ['online', 'online']);
+  world.onEventsSettled(events, 'delivered');
+  await flush();
+  assert.equal((await snapshot()).dailyCount, 8);
+  assert.equal(readFileSync(join(dirs.archived, '保留.md'), 'utf8'), '原件');
+  assert.equal(existsSync(file), false);
+  const fresh = await box.restart();
+  await fresh.tick();
+  assert.equal(events.length, 1);
+  assert.equal((await snapshot()).dailyCount, 8);
+});
+
+test('late delivery during corruption retains the confirmed quota floor and archives only after verified repair', async t => {
+  const box = await mailbox(t);
+  const { world, dirs, statePath, snapshot, events, cfg } = box;
+  cfg.dailyInboundLimit = 1;
+  const before = readFileSync(statePath, 'utf8');
+  const file = join(dirs.inbox, '已送达.md');
+  writeFileSync(file, '正文');
+  await world.tick();
+  await world.tick();
+  assert.equal(events.length, 1);
+  writeFileSync(statePath, 'bad');
+  world.onEventsSettled(events, 'delivered');
+  await flush();
+  assert.equal(readFileSync(statePath, 'utf8'), 'bad');
+  assert.equal((await snapshot()).lastKnownDailyCount, 1);
+  const fresh = await box.restart();
+  writeFileSync(statePath, before);
+  await fresh.tick();
+  const paused = await snapshot();
+  assert.equal(paused.stateDirtyBlocked, true);
+  assert.equal(paused.dailyCount, null);
+  assert.equal(paused.lastKnownDailyCount, 1);
+  assert.equal(readFileSync(file, 'utf8'), '正文');
+  assert.equal(readFileSync(statePath, 'utf8'), before);
+  writeFileSync(statePath, JSON.stringify({ ...JSON.parse(before), dailyCount: 1 }));
+  await fresh.tick();
+  await fresh.tick();
+  assert.equal(events.length, 1);
+  assert.equal((await snapshot()).dailyCount, 1);
+  assert.equal(readFileSync(join(dirs.archived, '已送达.md'), 'utf8'), '正文');
+  assert.equal(existsSync(statePath + '.paused'), false);
+  writeFileSync(join(dirs.inbox, '满额.md'), '第二封');
+  await fresh.tick();
+  await fresh.tick();
+  assert.equal(events.length, 2);
+  assert.equal(events[1].type, 'agent-bridge.warn');
+  fresh.onEventsSettled([events[1]], 'delivered');
+  await flush();
+  assert.equal((await snapshot()).dailyCount, 1);
+  assert.equal((await snapshot()).counts.archived, 2);
 });
 
 test('viewer unlocks address generation on a role switch without applying stale data', async t => {

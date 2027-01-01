@@ -477,6 +477,8 @@ export class AgentBridgeWorld implements World {
   private runGen = 0;
   private dirGen = 0;
   private stateLoaded = false;
+  private stateText?: string;
+  private readonly pausePath: string;
   private activeDir: string | null = null;
   private hiddenBackoffUntil = 0;
   private hiddenProbeCount = 0;
@@ -516,6 +518,7 @@ export class AgentBridgeWorld implements World {
     this.now = opts.now ?? (() => new Date());
     this.myOwnerId = ownerIdForDataDir(opts.dataDir || opts.botDir || opts.botName || 'companion');
     this.statePath = join(opts.dataDir, `${AGENT_BRIDGE_ID}-state.json`);
+    this.pausePath = this.statePath + '.paused';
     this.state = this.defaultState();
     this.dirStatus = {
       ok: false,
@@ -554,82 +557,134 @@ export class AgentBridgeWorld implements World {
     ].filter(Boolean);
   }
 
+  private checkedState(raw: Partial<BridgeState>): BridgeState {
+    const { dailyDate, dailyCount } = raw;
+    if ((raw.schema !== undefined && raw.schema !== 1)
+      || typeof dailyDate !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(dailyDate)
+      || !Number.isFinite(Date.parse(dailyDate)) || new Date(dailyDate).toISOString().slice(0, 10) !== dailyDate
+      || dailyDate > localDateKey(this.now())
+      || typeof dailyCount !== 'number' || !Number.isSafeInteger(dailyCount) || dailyCount < 0) {
+      throw new Error('无法核实入站日期或计数。');
+    }
+    const state = { ...this.defaultState(), ...raw, dailyDate, dailyCount };
+    if (!Number.isSafeInteger(state.dailyWarnCount) || state.dailyWarnCount < 0
+      || typeof state.limitWarnedDate !== 'string' || typeof state.warnLimitWarnedDate !== 'string'
+      || typeof state.knownDoneInitialized !== 'boolean' || typeof state.knownDoneDir !== 'string'
+      || !Array.isArray(state.knownDone) || state.knownDone.some(name => typeof name !== 'string')
+      || !state.inFlightPushed || typeof state.inFlightPushed !== 'object' || Array.isArray(state.inFlightPushed)) {
+      throw new Error('告警、回执或待归档记录无效。');
+    }
+    for (const [name, entry] of Object.entries(state.inFlightPushed)) {
+      if (!entry || typeof entry.targetName !== 'string'
+        || [name, entry.targetName].some(n => !n || n === '.' || n === '..' || /[\\/:\0]/.test(n))
+        || !Number.isSafeInteger(entry.size) || entry.size < 0 || !Number.isFinite(entry.mtimeMs)
+        || (entry.dirKey !== undefined && typeof entry.dirKey !== 'string')
+        || (entry.unlinkOnly !== undefined && typeof entry.unlinkOnly !== 'boolean')) {
+        throw new Error('待归档记录无效。');
+      }
+    }
+    return state;
+  }
+
+  private useState(state: BridgeState): void {
+    this.state = state;
+    this.stateLoaded = true;
+    this.inFlightPushed.clear();
+    for (const [name, entry] of Object.entries(state.inFlightPushed)) this.inFlightPushed.set(name, entry);
+  }
+
+  private readStateText(): string | undefined {
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(this.statePath));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw err;
+    }
+  }
+
   private loadState(): void {
     try {
-      const raw = readFileSync(this.statePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<BridgeState>;
-      const knownList = Array.isArray(parsed.knownDone)
-        ? Array.from(new Set(parsed.knownDone.filter((x): x is string => typeof x === 'string')))
-        : [];
-      const savedInFlight: Record<string, InFlightPushedEntry> = {};
-      this.inFlightPushed.clear();
-      if (parsed.inFlightPushed && typeof parsed.inFlightPushed === 'object') {
-        for (const [k, v] of Object.entries(parsed.inFlightPushed)) {
-          if (v && typeof v === 'object' && typeof v.targetName === 'string' && typeof v.size === 'number' && typeof v.mtimeMs === 'number') {
-            savedInFlight[k] = {
-              dirKey: typeof v.dirKey === 'string' ? v.dirKey : '',
-              targetName: v.targetName,
-              size: v.size,
-              mtimeMs: v.mtimeMs,
-              unlinkOnly: v.unlinkOnly === true,
-            };
-            this.inFlightPushed.set(k, savedInFlight[k]!);
-          }
-        }
+      // 暂停记录只保留已确认的下限和收件指纹，不能代替外部修复的状态文件。
+      if (!this.stateLoaded && existsSync(this.pausePath)) {
+        this.stateDirtyBlocked = true;
+        const saved = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(this.pausePath)));
+        if (saved !== null) this.useState(this.checkedState(saved));
       }
-      this.state = {
-        schema: 1,
-        dailyDate: typeof parsed.dailyDate === 'string' && parsed.dailyDate ? parsed.dailyDate : localDateKey(this.now()),
-        dailyCount: typeof parsed.dailyCount === 'number' && Number.isFinite(parsed.dailyCount) && parsed.dailyCount >= 0
-          ? Math.floor(parsed.dailyCount)
-          : 0,
-        limitWarnedDate: typeof parsed.limitWarnedDate === 'string' ? parsed.limitWarnedDate : '',
-        dailyWarnCount: typeof parsed.dailyWarnCount === 'number' && Number.isFinite(parsed.dailyWarnCount) && parsed.dailyWarnCount >= 0
-          ? Math.floor(parsed.dailyWarnCount)
-          : 0,
-        warnLimitWarnedDate: typeof parsed.warnLimitWarnedDate === 'string' ? parsed.warnLimitWarnedDate : '',
-        knownDoneInitialized: parsed.knownDoneInitialized === true,
-        knownDoneDir: typeof parsed.knownDoneDir === 'string' ? parsed.knownDoneDir : '',
-        knownDone: knownList,
-        inFlightPushed: savedInFlight,
-      };
-      this.stateDirtyBlocked = false;
-      this.stateLoaded = true;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === 'ENOENT') {
-        this.state = this.defaultState();
-        this.inFlightPushed.clear();
-        this.stateDirtyBlocked = false;
-        this.stateLoaded = true;
+      const raw = this.readStateText();
+      if (!this.stateDirtyBlocked && this.stateLoaded && raw === this.stateText) return;
+      if (raw === undefined) {
+        if (this.stateDirtyBlocked || this.stateLoaded) throw new Error('已存在的状态文件缺失。');
+        this.useState(this.defaultState());
         return;
       }
-      // 读取/解析失败时禁止用空状态覆盖旧档案。
-      this.stateDirtyBlocked = true;
-      this.stateLoaded = true;
-      this.log?.warn?.(`读取工坊传书状态文件失败（保留原文件不覆盖）：${err instanceof Error ? err.message : String(err)}`);
+      const next = this.checkedState(JSON.parse(raw));
+      if ((this.stateDirtyBlocked && next.dailyDate !== localDateKey(this.now()))
+        || (this.stateLoaded && (next.dailyDate < this.state.dailyDate
+          || (next.dailyDate === this.state.dailyDate && next.dailyCount < this.state.dailyCount)))) {
+        throw new Error('未恢复当日已确认的入站计数。');
+      }
+      let confirmedChanges = false;
+      if (this.stateDirtyBlocked && this.stateLoaded) {
+        const repaired = JSON.stringify(next);
+        // 暂停期间可能收到已发事件的送达确认，恢复后只补归档，不再投递。
+        next.inFlightPushed = { ...next.inFlightPushed, ...Object.fromEntries(this.inFlightPushed) };
+        if (next.knownDoneDir === this.state.knownDoneDir) {
+          next.knownDone = [...new Set([...next.knownDone, ...this.state.knownDone])];
+        }
+        if (next.dailyDate === this.state.dailyDate) {
+          next.dailyWarnCount = Math.max(next.dailyWarnCount, this.state.dailyWarnCount);
+          if (this.state.limitWarnedDate === next.dailyDate) next.limitWarnedDate = next.dailyDate;
+          if (this.state.warnLimitWarnedDate === next.dailyDate) next.warnLimitWarnedDate = next.dailyDate;
+        }
+        confirmedChanges = JSON.stringify(next) !== repaired;
+      }
+      this.useState(next);
+      this.stateText = raw;
+      if (this.stateDirtyBlocked) {
+        if (confirmedChanges) this.writeState(this.statePath);
+        rmSync(this.pausePath, { force: true });
+        this.stateDirtyBlocked = false;
+      }
+    } catch (err) {
+      if (!this.stateDirtyBlocked) this.pauseState(err);
+    }
+  }
+
+  private pauseState(err: unknown): void {
+    this.stateDirtyBlocked = true;
+    this.inboxStability.clear();
+    this.log?.warn?.('状态无法核实，保留原文件并暂停自动投递与归档。' + String(err));
+    this.saveState();
+  }
+
+  private writeState(path: string): void {
+    const saved = this.stateLoaded ? {
+      ...this.state,
+      knownDone: [...new Set(this.state.knownDone)],
+      inFlightPushed: Object.fromEntries(this.inFlightPushed),
+    } : null;
+    const raw = JSON.stringify(saved, null, 2) + '\n';
+    const tmp = path + '.tmp-' + randomUUID();
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(tmp, raw, 'utf8');
+      if (path === this.statePath && this.readStateText() !== this.stateText) {
+        throw new Error('保存前状态文件已改变。');
+      }
+      renameSyncWithRetry(tmp, path, 3);
+      if (path === this.statePath) this.stateText = raw;
+    } catch (err) {
+      try { rmSync(tmp, { force: true }); } catch {}
+      throw err;
     }
   }
 
   private saveState(): void {
-    if (this.stateDirtyBlocked) return;
-    const inFlightObj: Record<string, InFlightPushedEntry> = {};
-    for (const [k, v] of this.inFlightPushed.entries()) {
-      inFlightObj[k] = { ...v };
-    }
-    const snapshotState: BridgeState = {
-      ...this.state,
-      knownDone: Array.from(new Set(this.state.knownDone)),
-      inFlightPushed: inFlightObj,
-    };
-    const tmp = `${this.statePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
-      mkdirSync(dirname(this.statePath), { recursive: true });
-      writeFileSync(tmp, JSON.stringify(snapshotState, null, 2) + '\n', 'utf8');
-      renameSyncWithRetry(tmp, this.statePath, 3);
+      this.writeState(this.stateDirtyBlocked ? this.pausePath : this.statePath);
     } catch (err) {
-      try { rmSync(tmp, { force: true }); } catch {}
-      this.log?.warn?.(`保存工坊传书状态失败：${err instanceof Error ? err.message : String(err)}`);
+      if (!this.stateDirtyBlocked) this.pauseState(err);
+      else this.log?.warn?.('暂停记录无法保存。' + String(err));
     }
   }
 
@@ -664,6 +719,7 @@ export class AgentBridgeWorld implements World {
   }
 
   private rolloverDailyIfNeeded(): void {
+    if (this.stateDirtyBlocked) return;
     const today = localDateKey(this.now());
     if (this.state.dailyDate !== today) {
       this.state.dailyDate = today;
@@ -794,7 +850,6 @@ export class AgentBridgeWorld implements World {
     this.lastLeaseWriteAt = 0;
     this.resetHiddenBackoff();
     this.inboxStability.clear();
-    this.inFlightPushed.clear();
     this.host = null;
     this.log = null;
   }
@@ -860,6 +915,7 @@ export class AgentBridgeWorld implements World {
   }
 
   private seedInitialDone(dirs: BridgeDirs, dirKey?: string): void {
+    if (this.stateDirtyBlocked) return;
     try {
       const existing = readdirSync(dirs.done, { withFileTypes: true })
         .filter((e) => e.isFile() && !isTempFileName(e.name) && isSupportedTextExt(e.name))
@@ -891,6 +947,7 @@ export class AgentBridgeWorld implements World {
     const gen = this.runGen;
     const dGen = this.dirGen;
     this.lastTickAt = this.now().getTime();
+    this.loadState();
     const validation = this.refreshDirValidation(false);
     if (!validation.ok) {
       if (this.claimedDir) {
@@ -922,6 +979,7 @@ export class AgentBridgeWorld implements World {
       return;
     }
 
+    if (this.stateDirtyBlocked) return;
     if (!this.activeDir || normForCompare(this.activeDir) !== dirKey) {
       const wasActive = this.activeDir !== null;
       this.inboxStability.clear();
@@ -938,9 +996,9 @@ export class AgentBridgeWorld implements World {
 
     if (!this.isRunActive(gen, dGen)) return;
     this.rolloverDailyIfNeeded();
-    if (this.isHiddenBackedOff()) return;
+    if (this.stateDirtyBlocked || this.isHiddenBackedOff()) return;
     await this.processInbox(validation.dirs, dirKey, gen, dGen);
-    if (!this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) return;
+    if (this.stateDirtyBlocked || !this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) return;
     await this.processDone(validation.dirs, dirKey, gen, dGen);
   }
 
@@ -951,7 +1009,7 @@ export class AgentBridgeWorld implements World {
     trigger: TriggerMode,
   ): Promise<PushResult> {
     const host = this.host;
-    if (!host) return { status: 'aborted' };
+    if (!host || this.stateDirtyBlocked) return { status: 'aborted' };
     try {
       const supportsSettled = typeof host.withdrawPending === 'function'
         || (typeof host.pushDeferred === 'function' && host.pushDeferred.length > 0);
@@ -1008,6 +1066,7 @@ export class AgentBridgeWorld implements World {
       if (ev.meta?.instanceId !== this.instanceId) continue;
       const item = this.pendingSettlement.get(ev.cursor);
       if (!item) continue;
+      this.loadState();
       this.pendingSettlement.delete(ev.cursor);
 
       if (item.kind === 'done') {
@@ -1070,7 +1129,7 @@ export class AgentBridgeWorld implements World {
   private async processInbox(dirs: BridgeDirs, dirKey: string, gen: number, dGen: number): Promise<void> {
     // 1. 若上一拍已成功 pushEvent 但移动失败，核对指纹一致后优先完成归档而不重推事件
     for (const [filename, pending] of [...this.inFlightPushed.entries()]) {
-      if (!this.isRunActive(gen, dGen)) return;
+      if (this.stateDirtyBlocked || !this.isRunActive(gen, dGen)) return;
       if (pending.dirKey && pending.dirKey !== dirKey) continue;
       const src = join(dirs.inbox, filename);
       let st;
@@ -1144,7 +1203,7 @@ export class AgentBridgeWorld implements World {
 
     const nowMs = this.now().getTime();
     for (const item of candidates) {
-      if (!this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) break;
+      if (this.stateDirtyBlocked || !this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) break;
 
       const prev = this.inboxStability.get(item.name);
       if (!prev || prev.size !== item.size || prev.mtimeMs !== item.mtimeMs) {
@@ -1474,6 +1533,11 @@ export class AgentBridgeWorld implements World {
     mtimeMs: number,
     dirKey = this.activeDir ? normForCompare(this.activeDir) : '',
   ): Promise<void> {
+    if (this.stateDirtyBlocked) {
+      this.inFlightPushed.set(inboxFilename, { dirKey, targetName, size, mtimeMs });
+      this.saveState();
+      return;
+    }
     let preStat;
     try {
       preStat = lstatSync(src);
@@ -1535,7 +1599,7 @@ export class AgentBridgeWorld implements World {
 
     const timeLabel = localTimeLabel(this.now());
     for (const filename of newlyDone) {
-      if (!this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) return;
+      if (this.stateDirtyBlocked || !this.isRunActive(gen, dGen) || this.isHiddenBackedOff()) return;
       const fullPath = join(dirs.done, filename);
       let title = filename.replace(/\.[^.]+$/, '');
       try {
@@ -1902,6 +1966,7 @@ export class AgentBridgeWorld implements World {
   }
 
   private buildLamps(isZh: boolean): WorldLamp[] {
+    this.loadState();
     const dirLamp: WorldLamp = this.ownerConflict
       ? {
           label: isZh ? '信箱目录' : 'Mailbox Dir',
@@ -1929,11 +1994,18 @@ export class AgentBridgeWorld implements World {
         : {
             label: isZh ? '信箱目录' : 'Mailbox Dir',
             state: 'online',
-            hint: isZh
-              ? `本宠独占读写正常（今日已入站 ${this.state.dailyCount}/${this.effectiveDailyLimit()} 篇）。`
-              : `Dedicated folder ready (${this.state.dailyCount}/${this.effectiveDailyLimit()} briefs today).`,
+            hint: isZh ? '信箱目录可用。' : 'Mailbox folder available.',
           };
 
+    if (this.stateDirtyBlocked) {
+      return [dirLamp, {
+        label: isZh ? '收信状态' : 'Collection',
+        state: 'error',
+        hint: isZh
+          ? '今日额度无法核实，自动投递和归档已暂停。原件留在待收目录，修复状态文件并通过校验后恢复。'
+          : 'Daily quota unverifiable. Delivery and archiving are paused. Originals stay in the inbox until the repaired state passes validation.',
+      }];
+    }
     const idleMs = this.now().getTime() - this.lastTickAt;
     const staleThreshold = Math.max(3 * this.pollMs, 180_000);
     const heartbeatLamp: WorldLamp = !this.timer
@@ -1970,9 +2042,7 @@ export class AgentBridgeWorld implements World {
   }
 
   private buildSnapshot(isZh = true) {
-    if (!this.stateLoaded) {
-      this.loadState();
-    }
+    this.loadState();
     const v = this.refreshDirValidation(false);
     this.rolloverDailyIfNeeded();
     if (v.ok && this.host) {
@@ -2022,7 +2092,9 @@ export class AgentBridgeWorld implements World {
       suggestedDedicatedDir: suggestDedicatedBridgeDir(currentDir, botName, this.forbiddenDirs()),
       counts,
       dailyDate: this.state.dailyDate,
-      dailyCount: this.state.dailyCount,
+      dailyCount: this.stateDirtyBlocked ? null : this.state.dailyCount,
+      lastKnownDailyCount: this.stateDirtyBlocked && this.stateLoaded && this.state.dailyDate === localDateKey(this.now())
+        ? this.state.dailyCount : undefined,
       dailyInboundLimit: this.effectiveDailyLimit(),
       maxInlineChars: this.effectiveMaxInlineChars(),
       allowUrgentFlush: this.cfg.allowUrgentFlush !== false,
@@ -2046,9 +2118,7 @@ export class AgentBridgeWorld implements World {
         return { ok: false, error: '目录切换请求已被更新的操作覆盖，请重试。' };
       }
     }
-    if (!this.stateLoaded) {
-      this.loadState();
-    }
+    this.loadState();
     const first = Array.isArray(args) ? args[0] : args;
     const rawDir = typeof first === 'string'
       ? first
