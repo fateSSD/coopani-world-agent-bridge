@@ -298,16 +298,51 @@ export default {
           `;
 
           const inboxCount = Number(s.counts?.inbox ?? 0);
-          const inboxNoteHtml = inboxCount > 0
-            ? `<p class="ab-inbox-note" role="status">${escapeHtml(
-                isConfigured
-                  ? (isZh
-                      ? `待收 ${inboxCount} 封：由扩展每 2 秒自动轮询，写入稳定约 1.2 秒后投递给桌宠并移入「已归档」（此处仅显示数量，不列出待收正文）。`
-                      : `${inboxCount} waiting in inbox: polled every 2s by the extension, delivered after ~1.2s stability, then moved to Archived (count only; contents are not listed here).`)
-                  : (isZh
-                      ? `待收 ${inboxCount} 封：当前目录异常或冲突，已暂停自动投递，恢复后由扩展自动处理并移入「已归档」（此处仅显示数量）。`
-                      : `${inboxCount} waiting in inbox: automatic delivery is paused until the folder issue is resolved (count only).`),
-              )}</p>`
+          const enInboxCount = (isWaiting) => inboxCount === 1
+            ? (isWaiting ? '1 letter is waiting' : '1 letter remains')
+            : (isWaiting ? `${inboxCount} letters are waiting` : `${inboxCount} letters remain`);
+          const quotaFull = Number.isFinite(Number(s.dailyInboundLimit)) && Number(s.dailyInboundLimit) > 0 && Number(s.dailyCount ?? 0) >= Number(s.dailyInboundLimit);
+          let inboxNoteText = '';
+          let inboxNotePaused = false;
+          if (inboxCount > 0) {
+            if (loadError) {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信留在收件箱。当前状态刷新失败，暂无法确认是否正在收信，恢复连接后再看。`
+                : `${enInboxCount(false)} in the inbox. Status refresh failed, so collection cannot be confirmed until connection recovers.`;
+            } else if (s.dirState === 'conflict') {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信留在收件箱。当前多宠共用目录已暂停收信，切换独立目录后才会恢复处理。`
+                : `${enInboxCount(false)} in the inbox. Collection is paused due to a shared-folder conflict until a dedicated folder is set.`;
+            } else if (s.dirState === 'error') {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信留在收件箱。当前目录出错，已暂停收信，修复或切换目录后才会继续处理。`
+                : `${enInboxCount(false)} in the inbox. Collection is paused due to a folder error until fixed or switched.`;
+            } else if (s.stateDirtyBlocked) {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信留在收件箱。状态文件读取异常，为免覆盖记录暂不保证正常归档，修复后请核对。`
+                : `${enInboxCount(false)} in the inbox. The state file could not be read, so safe archiving is paused until repaired.`;
+            } else if (s.dirState !== 'online') {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信留在收件箱。尚未绑定可用目录，配置好后才会开始收信。`
+                : `${enInboxCount(false)} in the inbox. Bind an available folder before collection can begin.`;
+            } else if (quotaFull) {
+              inboxNotePaused = true;
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信等着处理。今日入站额度已满，文件写完后会直接归档。`
+                : `${enInboxCount(true)} to be processed. Today\u2019s inline quota is full, so finished files will be archived directly.`;
+            } else {
+              inboxNoteText = isZh
+                ? `还有 ${inboxCount} 封信等着收。文件写完后，桌宠会自动收信并归档。`
+                : `${enInboxCount(true)} to be picked up. Once finished writing, the companion collects and archives ${inboxCount === 1 ? 'it' : 'them'} automatically.`;
+            }
+          }
+          const inboxNoteHtml = inboxNoteText
+            ? `<p class="ab-inbox-note${inboxNotePaused ? ' is-paused' : ''}" role="status">${escapeHtml(inboxNoteText)}</p>`
             : '';
 
           const statsHtml = `
@@ -462,6 +497,12 @@ export default {
                     <li><strong>${isZh ? '灰灯' : 'Gray'}</strong>：${isZh ? '尚未填写 bridgeDir 或未启用，属于正常待命。' : 'Unconfigured or idle; no action needed unless you want to enable it.'}</li>
                     <li><strong>${isZh ? '红灯' : 'Red'}</strong>：${isZh ? '目录不可写、路径与宿主冲突、或多只桌宠共用同一目录已触发冲突保护。' : 'Directory error, host path overlap, or multi-companion folder conflict.'}</li>
                   </ul>
+                  <p class="ab-muted">${isZh
+                    ? '收信节奏：目录正常在线时，扩展每 2 秒轮询一次 from-agent/inbox/，文件写入稳定约 1.2 秒后自动投递给桌宠并在送达后移入「已归档」（面板仅计数量，不展开待收正文）。'
+                    : 'Inbox timing: when online, the extension polls from-agent/inbox/ every 2s and delivers files after ~1.2s of write stability before moving them to Archived (count only; pending letters are not listed).'}</p>
+                  <p class="ab-muted">${isZh
+                    ? '暂停与异常：未配置、目录出错或不可读写、多宠共用冲突、状态文件解析失败或刷新失败时，均不会自动承诺收信；今日入站额度用满后，新简报会直接归档。'
+                    : 'Pauses & limits: automatic collection is not guaranteed while unconfigured, on folder/read-write errors, shared-folder conflicts, state-file parse errors, or refresh failures; once the daily quota is full, new briefs are archived directly.'}</p>
                 </div>
               </details>
             </div>

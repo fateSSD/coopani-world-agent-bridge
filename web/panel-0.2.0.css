@@ -316,6 +316,11 @@
   overflow-wrap: anywhere;
 }
 
+.ab-inbox-note.is-paused {
+  color: color-mix(in srgb, var(--ab-warn) 78%, var(--ab-ink));
+  font-weight: 500;
+}
+
 .ab-stats {
   width: 100%;
   max-width: 100%;
