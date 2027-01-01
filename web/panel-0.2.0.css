@@ -83,6 +83,11 @@
   }
 }
 
+:root[data-theme-scheme="journey-warm"][data-color-mode="light"] .ab-root .ab-btn:not(.ab-btn-ghost) {
+  background: color-mix(in srgb, var(--ab-accent) 80%, #1f1b17);
+  box-shadow: 0 2px 0 0 color-mix(in srgb, var(--ab-accent) 56%, #1f1b17);
+}
+
 .ab-root :is(button, summary, input, textarea):focus-visible {
   outline: 2px solid var(--ab-accent);
   outline-offset: 2px;
@@ -116,7 +121,7 @@
 .ab-ver,
 .ab-bot-tag {
   font-size: 11px;
-  color: var(--ab-ink-dim);
+  color: var(--ab-ink-soft);
   padding: 2px 8px;
   border-radius: 7px;
   border: 1px solid var(--ab-line);
@@ -198,7 +203,7 @@
   background: var(--ab-paper-2);
   border: 1px dashed var(--ab-line-strong);
   font-size: 11.5px;
-  color: var(--ab-ink-dim);
+  color: var(--ab-ink-soft);
   overflow-wrap: anywhere;
 }
 
@@ -221,7 +226,7 @@
 .ab-banner-err {
   background: color-mix(in srgb, var(--ab-danger) 12%, transparent);
   border-color: color-mix(in srgb, var(--ab-danger) 35%, transparent);
-  color: var(--ab-danger);
+  color: color-mix(in srgb, var(--ab-danger) 72%, var(--ab-ink));
 }
 
 .ab-dir-form {
@@ -244,6 +249,11 @@
   font-family: var(--ab-font-mono);
   font-size: 12.5px;
   transition: border-color 0.14s ease;
+}
+
+.ab-input::placeholder {
+  color: var(--ab-ink-soft);
+  opacity: 1;
 }
 
 .ab-input:focus {
@@ -355,7 +365,7 @@
 .ab-muted {
   margin: 2px 0 0;
   font-size: 12px;
-  color: var(--ab-ink-dim);
+  color: var(--ab-ink-soft);
   overflow-wrap: anywhere;
 }
 
@@ -387,7 +397,7 @@
 
 .ab-tab.is-active {
   border-color: var(--ab-accent);
-  color: var(--ab-accent);
+  color: color-mix(in srgb, var(--ab-accent) 62%, var(--ab-ink));
   background: color-mix(in srgb, var(--ab-accent) 12%, var(--ab-sheet));
 }
 
