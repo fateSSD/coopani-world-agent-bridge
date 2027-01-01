@@ -230,8 +230,8 @@ export default {
 
             <div class="ab-intro">
               ${isZh
-                ? '<strong>这是干什么的：</strong>通过本地 4 个信箱目录（<code>from-agent/inbox</code> · <code>archived</code> · <code>to-agent/outbox</code> · <code>done</code>），让外部 AI 编程助手（Antigravity / Claude Code / Cursor / Codex / WorkBuddy 等）与当前桌宠互相投递简报与委托。纯本地目录交换，绝不读取代码仓库、终端或工作区记忆文件。'
-                : '<strong>What this does:</strong> Connects external AI coding agents with this companion via 4 local mailbox folders without ever touching your repositories or workspace files.'}
+                ? '<strong>纯本地目录信箱：</strong>经 <code>from-agent/inbox</code> · <code>archived</code> · <code>to-agent/outbox</code> · <code>done</code> 与外部 AI 编程助手互传简报与委托，不读代码仓库、终端或工作区记忆。'
+                : '<strong>Local folder mailbox:</strong> Exchanges briefs and notes via 4 folders without reading repositories or workspace files.'}
             </div>
 
             ${loadError ? `
@@ -264,8 +264,8 @@ export default {
                 <div class="ab-card-head-text">
                   <h3 class="ab-card-title">${isZh ? '本宠专属信箱（多宠防撞）' : 'Dedicated Mailbox (Multi-Companion Safe)'}</h3>
                   <p class="ab-muted">${isZh
-                    ? '用途：为当前桌宠绑定独占目录（内含 .agent-bridge-owner.json 防多宠抢信）。「选择文件夹切换…」用系统弹窗选目录；「应用输入路径」使文本框路径生效；「复制当前路径」方便填给外部助手；冲突时点「一键新建」生成独立目录。'
-                    : 'Bind an exclusive exchange folder for this companion. Buttons pick via native dialog, apply typed path, copy current path, or auto-create an isolated sibling directory on conflict.'}</p>
+                    ? '绑定本宠独占交换目录（含多宠防撞锁）。先应用路径生效，再复制路径给外部助手。'
+                    : 'Bind an exclusive exchange folder (multi-companion safe). Apply path first, then copy it to external agents.'}</p>
                 </div>
               </div>
               <div class="ab-dir-form">
@@ -315,8 +315,8 @@ export default {
             </div>
             <div class="ab-hint-bar">
               ${isZh
-                ? '指标说明：<strong>inbox</strong> 外部刚投递待接收 · <strong>archived</strong> 桌宠已读并归档 · <strong>outbox</strong> 桌宠写给工坊的待取便签 · <strong>done</strong> 外部已取走触发回执 · <strong>今日额度</strong> 单日入站限流防刷屏。'
-                : 'Metrics: <strong>inbox</strong> pending incoming · <strong>archived</strong> ingested briefs · <strong>outbox</strong> notes for agent · <strong>done</strong> picked-up receipts · <strong>Daily Quota</strong> daily inbound cap.'}
+                ? '<strong>inbox</strong> 待收 · <strong>archived</strong> 已归档 · <strong>outbox</strong> 待取 · <strong>done</strong> 已取走回执 · <strong>今日额度</strong> 入站限流'
+                : '<strong>inbox</strong> pending · <strong>archived</strong> ingested · <strong>outbox</strong> waiting · <strong>done</strong> receipted · <strong>Daily Quota</strong> inbound cap'}
             </div>
 
             <section class="ab-card">
@@ -324,8 +324,8 @@ export default {
                 <div class="ab-card-head-text">
                   <h3 class="ab-card-title">${isZh ? '一键复制接入指令' : 'One-Click Agent Setup'}</h3>
                   <p class="ab-muted">${isZh
-                    ? `用途：先选择下方编程助手标签，再点「复制指令」贴入规则文件（${escapeHtml(tab.whereZh)}），助手就知道该往哪传书与收信。`
-                    : `Select your coding agent tab and copy the rule snippet (${escapeHtml(tab.whereEn)}).`}</p>
+                    ? `选助手标签后点「复制指令」贴入规则文件（${escapeHtml(tab.whereZh)}）。`
+                    : `Select a tab and copy the rule snippet (${escapeHtml(tab.whereEn)}).`}</p>
                 </div>
                 <button type="button" class="ab-btn" data-action="copy-prompt">${isZh ? '复制指令' : 'Copy Prompt'}</button>
               </div>
