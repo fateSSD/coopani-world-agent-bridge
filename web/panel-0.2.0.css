@@ -298,6 +298,24 @@
   background: color-mix(in srgb, var(--ab-danger) 13%, transparent);
 }
 
+.ab-stats-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ab-inbox-note {
+  margin: 0;
+  padding: 2px 4px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ab-ink-soft);
+  overflow-wrap: anywhere;
+}
+
 .ab-stats {
   width: 100%;
   max-width: 100%;

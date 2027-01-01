@@ -297,16 +297,32 @@ export default {
             <pre class="ab-pre" id="ab-prompt-pre">${escapeHtml(promptText)}</pre>
           `;
 
+          const inboxCount = Number(s.counts?.inbox ?? 0);
+          const inboxNoteHtml = inboxCount > 0
+            ? `<p class="ab-inbox-note" role="status">${escapeHtml(
+                isConfigured
+                  ? (isZh
+                      ? `待收 ${inboxCount} 封：由扩展每 2 秒自动轮询，写入稳定约 1.2 秒后投递给桌宠并移入「已归档」（此处仅显示数量，不列出待收正文）。`
+                      : `${inboxCount} waiting in inbox: polled every 2s by the extension, delivered after ~1.2s stability, then moved to Archived (count only; contents are not listed here).`)
+                  : (isZh
+                      ? `待收 ${inboxCount} 封：当前目录异常或冲突，已暂停自动投递，恢复后由扩展自动处理并移入「已归档」（此处仅显示数量）。`
+                      : `${inboxCount} waiting in inbox: automatic delivery is paused until the folder issue is resolved (count only).`),
+              )}</p>`
+            : '';
+
           const statsHtml = `
-            <div class="ab-stats">
-              <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '待收' : 'Inbox'}</div></div>
-              <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '已归档' : 'Archived'}</div></div>
-              <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待取' : 'Outbox'}</div></div>
-              <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '已取走' : 'Done'}</div></div>
-              <div class="ab-stat">
-                <div class="ab-stat-v">${s.dailyCount}/${s.dailyInboundLimit}</div>
-                <div class="ab-stat-k">${isZh ? '今日额度' : 'Quota'}</div>
+            <div class="ab-stats-wrap">
+              <div class="ab-stats">
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '待收' : 'Inbox'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '已归档' : 'Archived'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待取' : 'Outbox'}</div></div>
+                <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '已取走' : 'Done'}</div></div>
+                <div class="ab-stat">
+                  <div class="ab-stat-v">${s.dailyCount}/${s.dailyInboundLimit}</div>
+                  <div class="ab-stat-k">${isZh ? '今日额度' : 'Quota'}</div>
+                </div>
               </div>
+              ${inboxNoteHtml}
             </div>
           `;
 
