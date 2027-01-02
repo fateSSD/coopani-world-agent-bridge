@@ -53,14 +53,6 @@ function buildPromptText(bridgeDir, botName, isZh) {
   ].join('\n');
 }
 
-function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function count(value) {
-  return Number.isSafeInteger(value) && value >= 0 ? value : '—';
-}
-
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -100,7 +92,7 @@ function buildDiagnostics(snap) {
     `coopani-world-agent-bridge v${snap.version || '0.2.0'}`,
     `dirState: ${snap.dirState}`,
     `counts: inbox=${snap.counts?.inbox ?? 0} archived=${snap.counts?.archived ?? 0} outbox=${snap.counts?.outbox ?? 0} done=${snap.counts?.done ?? 0}`,
-    `dailyQuota: ${snap.stateDirtyBlocked ? 'unverifiable' : count(snap.dailyCount)}/${count(snap.dailyInboundLimit)}`,
+    `dailyQuota: ${snap.dailyCount ?? 0}/${snap.dailyInboundLimit ?? 30}`,
     `maxInlineChars: ${snap.maxInlineChars ?? 1500}`,
     `allowUrgentFlush: ${snap.allowUrgentFlush !== false}`,
     `stateDirtyBlocked: ${Boolean(snap.stateDirtyBlocked)}`,
@@ -136,14 +128,9 @@ export default {
         const addresses = { desk: '', bot: '' };
         let registration = '', registering = false;
         let snapshot = null;
-        let refreshSeq = 0;
-        let refreshing = false;
         let lastSnapJson = '';
         let loadError = '';
         let detailsOpen = false;
-        let dirDrawerOpen = false;
-        let promptDrawerOpen = false;
-        let localBoxOpen = false;
         let draftDir = '';
         let dirDirty = false;
         let dirFeedback = null;
@@ -208,21 +195,15 @@ export default {
           );
           const busy = savingDir || pickingDir;
 
-          const validRows = (rows) => Array.isArray(rows) ? rows.filter(isRecord).slice(0, 8) : [];
-          const archived = validRows(s.recentArchived);
-          const outbox = validRows(s.recentOutbox);
-          const listHint = isZh ? '仅展示最近 8 条可读的 .md / .txt 文件' : 'Up to 8 most recent readable .md / .txt files';
           const renderRows = (rows, emptyMsg) => {
-            if (rows.length === 0) {
+            if (!rows || rows.length === 0) {
               return `<div class="ab-empty">${escapeHtml(emptyMsg)}</div>`;
             }
             return `<ul class="ab-list">${rows.map((r) => `
               <li class="ab-list-item">
                 <div class="ab-list-main">
                   <span class="ab-note-title" title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</span>
-                  <span class="ab-note-meta">${escapeHtml(!isZh && r.source === '外部工坊' ? 'External agent' : r.source)} · ${r.bytes != null
-                    ? `${escapeHtml(count(r.bytes))} ${isZh ? '字节' : 'bytes'}`
-                    : `${escapeHtml(count(r.chars))} ${isZh ? '字' : 'chars'}`}</span>
+                  <span class="ab-note-meta">${escapeHtml(r.source)} · ${escapeHtml(String(r.chars))} ${isZh ? '字' : 'chars'}</span>
                 </div>
                 <div class="ab-list-sub">
                   <code class="ab-filename" title="${escapeHtml(r.filename)}">${escapeHtml(r.filename)}</code>
@@ -233,211 +214,9 @@ export default {
           };
 
           const existingDetails = container.querySelector('details.ab-details');
-          if (existingDetails) detailsOpen = existingDetails.open;
-          const existingDirD = container.querySelector('details[data-drawer="dir"]');
-          if (existingDirD) dirDrawerOpen = existingDirD.open;
-          const existingPromptD = container.querySelector('details[data-drawer="prompt"]');
-          if (existingPromptD) promptDrawerOpen = existingPromptD.open;
-          const existingLocalD = container.querySelector('details[data-drawer="local"]');
-          if (existingLocalD) localBoxOpen = existingLocalD.open;
-
-          // Save focus, selection & scroll so refresh never loses user state
-          const activeEl = doc.activeElement;
-          const savedRole = activeEl && container.contains(activeEl) ? activeEl.getAttribute?.('data-role') : null;
-          const savedAction = activeEl && container.contains(activeEl) && !savedRole ? activeEl.getAttribute?.('data-action') : null;
-          const savedTab = activeEl && container.contains(activeEl) ? activeEl.getAttribute?.('data-tab') : null;
-          const savedSelStart = savedRole && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
-          const savedSelEnd = savedRole && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
-          const savedScrollY = doc.defaultView ? doc.defaultView.scrollY : 0;
-
-          const isConfigured = s.dirState === 'online';
-          const shortDir = s.bridgeDir ? String(s.bridgeDir) : (isZh ? '未配置' : 'Not set');
-          const dirCardInner = `
-            <p class="ab-muted">${isZh
-              ? '绑定本宠独占交换目录（含多宠防撞锁）。先应用路径生效，再复制路径给外部助手。'
-              : 'Bind an exclusive exchange folder (multi-companion safe). Apply path first, then copy it to external agents.'}</p>
-            <div class="ab-dir-form">
-              <input
-                type="text"
-                class="ab-input"
-                data-role="dir-input"
-                value="${escapeHtml(draftDir)}"
-                placeholder="${isZh ? '如 C:\\Demo\\pet-bridge（独立空目录）' : 'e.g. C:\\Demo\\pet-bridge (empty dedicated folder)'}"
-                ${busy ? 'disabled' : ''}
-              />
-              <div class="ab-dir-actions">
-                ${canPickDir ? `
-                  <button type="button" class="ab-btn" data-action="pick-dir" ${busy ? 'disabled' : ''}>
-                    ${pickingDir ? (isZh ? '选择中…' : 'Choosing…') : (isZh ? '选择文件夹切换…' : 'Choose Folder…')}
-                  </button>
-                ` : ''}
-                <button type="button" class="ab-btn ${canPickDir ? 'ab-btn-ghost' : ''}" data-action="save-dir" ${busy ? 'disabled' : ''}>
-                  ${savingDir ? (isZh ? '应用中…' : 'Applying…') : (isZh ? '应用输入路径' : 'Apply Path')}
-                </button>
-                ${s.bridgeDir ? `
-                  <button type="button" class="ab-btn ab-btn-ghost" data-action="copy-dir" ${busy ? 'disabled' : ''}>
-                    ${isZh ? '复制当前路径' : 'Copy Path'}
-                  </button>
-                ` : ''}
-                <button type="button" class="ab-btn ab-btn-ghost" data-action="copy-prompt" ${busy ? 'disabled' : ''}>
-                  ${isZh ? '复制指令' : 'Copy Prompt'}
-                </button>
-                ${showSuggestedBtn ? `
-                  <button type="button" class="ab-btn ab-btn-ghost" data-action="use-suggested-dir" ${busy ? 'disabled' : ''}>
-                    ${isZh ? `一键新建：${escapeHtml(s.suggestedDedicatedDir)}` : `Quick Create: ${escapeHtml(s.suggestedDedicatedDir)}`}
-                  </button>
-                ` : ''}
-              </div>
-            </div>
-            ${dirFeedback ? `
-              <div class="ab-feedback is-${escapeHtml(dirFeedback.tone)}">${escapeHtml(dirFeedback.msg)}</div>
-            ` : ''}
-          `;
-
-          const promptBlockInner = `
-            <div class="ab-card-head">
-              <div class="ab-card-head-text">
-                <p class="ab-muted">${isZh
-                  ? `选助手标签后点「复制指令」贴入规则文件（${escapeHtml(tab.whereZh)}）。`
-                  : `Select a tab and copy the rule snippet (${escapeHtml(tab.whereEn)}).`}</p>
-              </div>
-              <button type="button" class="ab-btn" data-action="copy-prompt">${isZh ? '复制指令' : 'Copy Prompt'}</button>
-            </div>
-            <div class="ab-tabs" role="tablist">
-              ${IDE_TABS.map((t) => `
-                <button type="button" class="ab-tab${t.id === activeTab ? ' is-active' : ''}" data-tab="${t.id}">
-                  ${escapeHtml(t.id === 'generic' && !isZh ? 'Generic' : t.label)}
-                </button>
-              `).join('')}
-            </div>
-            <pre class="ab-pre" id="ab-prompt-pre">${escapeHtml(promptText)}</pre>
-          `;
-
-          const inboxCount = count(s.counts?.inbox);
-          const enInboxCount = (isWaiting) => inboxCount === 1
-            ? (isWaiting ? '1 letter is waiting' : '1 letter remains')
-            : (isWaiting ? `${inboxCount} letters are waiting` : `${inboxCount} letters remain`);
-          const quotaFull = !s.stateDirtyBlocked && count(s.dailyInboundLimit) > 0 && count(s.dailyCount) >= s.dailyInboundLimit;
-          let inboxNoteText = '';
-          let inboxNotePaused = false;
-          if (inboxCount > 0) {
-            if (loadError) {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。当前状态刷新失败，暂无法确认是否正在收信，恢复连接后再看。`
-                : `${enInboxCount(false)} in the inbox. Status refresh failed, so collection cannot be confirmed until connection recovers.`;
-            } else if (s.dirState === 'conflict') {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。当前多宠共用目录已暂停收信，切换独立目录后才会恢复处理。`
-                : `${enInboxCount(false)} in the inbox. Collection is paused due to a shared-folder conflict until a dedicated folder is set.`;
-            } else if (s.dirState === 'error') {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。当前目录出错，已暂停收信，修复或切换目录后才会继续处理。`
-                : `${enInboxCount(false)} in the inbox. Collection is paused due to a folder error until fixed or switched.`;
-            } else if (s.stateDirtyBlocked) {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。自动投递与归档已暂停。`
-                : `${enInboxCount(false)} in the inbox. Automatic delivery and archiving are paused.`;
-            } else if (s.dirState !== 'online') {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信留在收件箱。尚未绑定可用目录，配置好后才会开始收信。`
-                : `${enInboxCount(false)} in the inbox. Bind an available folder before collection can begin.`;
-            } else if (quotaFull) {
-              inboxNotePaused = true;
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信等着处理。今日入站额度已满，文件写完后会直接归档。`
-                : `${enInboxCount(true)} to be processed. Today\u2019s inline quota is full, so finished files will be archived directly.`;
-            } else {
-              inboxNoteText = isZh
-                ? `还有 ${inboxCount} 封信等着收。文件写完后，桌宠会自动收信并归档。`
-                : `${enInboxCount(true)} to be picked up. Once finished writing, the companion collects and archives ${inboxCount === 1 ? 'it' : 'them'} automatically.`;
-            }
-          } else if (quotaFull && !loadError && s.dirState === 'online') {
-            inboxNotePaused = true;
-            inboxNoteText = isZh ? '今日入站额度已满。新简报将直接归档。' : 'Today’s inline quota is full. New briefs will be archived directly.';
+          if (existingDetails) {
+            detailsOpen = existingDetails.open;
           }
-          const inboxNoteHtml = inboxNoteText
-            ? `<p class="ab-inbox-note${inboxNotePaused ? ' is-paused' : ''}" role="status">${escapeHtml(inboxNoteText)}</p>`
-            : '';
-
-          const statsHtml = `
-            <div class="ab-stats-wrap">
-              <div class="ab-stats">
-                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.inbox))}</div><div class="ab-stat-k">${isZh ? '外部待收' : 'Inbound pending'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.archived))}</div><div class="ab-stat-k">${isZh ? '桌宠已归档' : 'Pet archived'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.outbox))}</div><div class="ab-stat-k">${isZh ? '待外部取' : 'Outbound waiting'}</div></div>
-                <div class="ab-stat"><div class="ab-stat-v">${escapeHtml(count(s.counts?.done))}</div><div class="ab-stat-k">${isZh ? '外部已取走' : 'External picked up'}</div></div>
-                <div class="ab-stat">
-                  <div class="ab-stat-v">${s.stateDirtyBlocked
-                    ? `<small>${isZh ? '无法核实' : 'unverifiable'}</small>`
-                    : `${escapeHtml(count(s.dailyCount))}/${escapeHtml(count(s.dailyInboundLimit))}`}</div>
-                  <div class="ab-stat-k">${isZh ? '今日额度' : 'Daily quota'}</div>
-                </div>
-              </div>
-              ${inboxNoteHtml}
-            </div>
-          `;
-
-          const gridHtml = `
-            <div class="ab-grid">
-              <section class="ab-col ab-col-archived">
-                <div class="ab-col-head">
-                  <h3 class="ab-card-title">${isZh ? '最近已归档简报' : 'Recent Archived Briefs'}</h3>
-                  <span class="ab-col-meta">${escapeHtml(archived.length)} ${isZh ? '条' : ''}</span>
-                </div>
-                <span class="ab-muted">${listHint}</span>
-                ${renderRows(archived, isZh ? '暂无可显示的已归档简报。' : 'No archived briefs to display.')}
-              </section>
-              <section class="ab-col ab-col-pending">
-                <div class="ab-col-head">
-                  <h3 class="ab-card-title">${isZh ? '待外部取走便签' : 'Pending Outbox Notes'}</h3>
-                  <span class="ab-col-meta">${escapeHtml(outbox.length)} ${isZh ? '条' : ''}</span>
-                </div>
-                <span class="ab-muted">${listHint}</span>
-                ${renderRows(outbox, isZh ? '暂无可显示的待取便签。' : 'No pending notes to display.')}
-              </section>
-            </div>
-          `;
-
-          const setupHeroHtml = `
-            <section class="ab-card ab-setup-hero">
-              <div class="ab-card-head">
-                <div class="ab-card-head-text">
-                  <h3 class="ab-card-title">${isZh ? '本宠专属信箱（多宠防撞）' : 'Dedicated Mailbox (Multi-Companion Safe)'}</h3>
-                </div>
-              </div>
-              ${dirCardInner}
-            </section>
-          `;
-
-          const dirDrawerHtml = `
-            <details class="ab-drawer" data-drawer="dir"${dirDrawerOpen ? ' open' : ''}>
-              <summary class="ab-drawer-sum">
-                <span class="ab-drawer-title">${isZh ? '专属信箱目录' : 'Dedicated Mailbox Folder'}</span>
-                <span class="ab-drawer-meta">
-                  <span class="ab-drawer-dirty" data-dirty-badge${dirDirty ? '' : ' hidden'}>${isZh ? '未保存草稿' : 'Unsaved draft'}</span>
-                  <code class="ab-drawer-path" title="${escapeHtml(shortDir)}">${escapeHtml(shortDir)}</code>
-                </span>
-              </summary>
-              <div class="ab-drawer-body">${dirCardInner}</div>
-            </details>
-          `;
-
-          const promptDrawerHtml = `
-            <details class="ab-drawer" data-drawer="prompt"${promptDrawerOpen ? ' open' : ''}>
-              <summary class="ab-drawer-sum">
-                <span class="ab-drawer-title">${isZh ? '一键复制接入指令' : 'Agent Setup Instructions'}</span>
-                <span class="ab-drawer-meta">
-                  <span class="ab-drawer-val">${escapeHtml(tab.id === 'generic' && !isZh ? 'Generic' : tab.label)}</span>
-                </span>
-              </summary>
-              <div class="ab-drawer-body">${promptBlockInner}</div>
-            </details>
-          `;
 
           container.innerHTML = `
             <div class="ab-header">
@@ -449,6 +228,12 @@ export default {
               <span class="ab-pill ab-pill-${badgeTone}">${escapeHtml(badgeText)}</span>
             </div>
 
+            <div class="ab-intro">
+              ${isZh
+                ? '<strong>这是干什么的：</strong>通过本地 4 个信箱目录（<code>from-agent/inbox</code> · <code>archived</code> · <code>to-agent/outbox</code> · <code>done</code>），让外部 AI 编程助手（Antigravity / Claude Code / Cursor / Codex / WorkBuddy 等）与当前桌宠互相投递简报与委托。纯本地目录交换，绝不读取代码仓库、终端或工作区记忆文件。'
+                : '<strong>What this does:</strong> Connects external AI coding agents with this companion via 4 local mailbox folders without ever touching your repositories or workspace files.'}
+            </div>
+
             ${loadError ? `
               <div class="ab-banner ab-banner-err">
                 ${escapeHtml(isZh ? `状态刷新失败：${loadError}` : `Refresh failed: ${loadError}`)}
@@ -458,92 +243,147 @@ export default {
             ${s.stateDirtyBlocked ? `
               <div class="ab-banner ab-banner-err">
                 ${escapeHtml(isZh
-                  ? '今日额度无法核实。已暂停自动投递与归档，原件留在待收目录。请修复 agent-bridge-state.json，校验通过后将自动恢复。'
-                  : 'Daily quota unverifiable. Automatic delivery and archiving are paused. Originals stay in the inbox. Repair agent-bridge-state.json to resume after validation.')}
-                ${Number.isSafeInteger(s.lastKnownDailyCount) ? escapeHtml(isZh
-                  ? `今日已确认投递 ${s.lastKnownDailyCount} 篇。`
-                  : `Confirmed deliveries today: ${s.lastKnownDailyCount}.`) : ''}
+                  ? '状态文件 agent-bridge-state.json 解析失败，已保留原文件未覆写，请检查后恢复。'
+                  : 'Failed to parse agent-bridge-state.json; original file was preserved unmodified.')}
               </div>
             ` : ''}
 
             ${s.dirState === 'conflict' ? `
               <div class="ab-banner ab-banner-err">
                 <strong>${isZh ? '检测到多宠共用同一目录：' : 'Shared folder conflict detected: '}</strong>
-                ${escapeHtml(isZh ? s.dirProblem : `Collection paused. ${s.conflictBot || 'Another companion'} is using this folder. Choose a dedicated folder.`)}
-              </div>
-            ` : s.dirState === 'error' ? `
-              <div class="ab-banner ab-banner-err">
-                ${escapeHtml(s.dirProblem || (isZh ? '目录不可用，请重新选择独立的 bridgeDir。' : 'Folder unavailable; choose a dedicated bridgeDir.'))}
+                ${escapeHtml(s.dirProblem)}
               </div>
             ` : s.dirState !== 'online' ? `
-              <div class="ab-banner ab-banner-info">
-                ${escapeHtml((isZh && s.dirProblem) || (isZh ? '尚未绑定专属目录：先在下方选择或填写独立空目录（如 C:\\Demo\\pet-bridge），再复制接入指令。' : 'No folder bound yet: select or enter an empty dedicated folder below, then copy the agent instructions.'))}
+              <div class="ab-banner ab-banner-${s.dirState === 'error' ? 'err' : 'info'}">
+                ${escapeHtml(s.dirProblem || (isZh ? '请先在下方为本宠选择或新建独立的 bridgeDir。' : 'Select or create a dedicated bridgeDir below.'))}
               </div>
             ` : ''}
 
-            ${isConfigured ? `
-              ${statsHtml}
-              ${gridHtml}
-              <div class="ab-tools">
-                ${dirDrawerHtml}
-                ${promptDrawerHtml}
-              </div>
-            ` : `
-              ${setupHeroHtml}
-              <div class="ab-tools">
-                ${promptDrawerHtml}
-              </div>
-              ${statsHtml}
-              ${gridHtml}
-            `}
-
-            <div class="ab-tools ab-tools-secondary">
-              <details class="ab-drawer" data-drawer="local"${localBoxOpen ? ' open' : ''}>
-                <summary class="ab-drawer-sum">
-                  <span class="ab-drawer-title">${isZh ? '本机一对一专箱（自愿开启）' : 'Optional local one-to-one mailbox'}</span>
-                  <span class="ab-drawer-meta"><span class="ab-drawer-val">${isZh ? '与目录信箱独立' : 'Separate from folder mail'}</span></span>
-                </summary>
-                <div class="ab-drawer-body ab-register">
-                  <p class="ab-muted">${isZh ? '目录信箱照常工作。专箱仅供两端本人在本机查看，面板不能读信。请用 Node.js 24+ 在本机分别运行以下命令，每端打开自己的一次性链接。' : 'Folder mail stays separate. This panel cannot read private letters. With Node.js 24+, run the following command once per endpoint and open each private link locally.'}</p>
-                  <code class="ab-inline-code">npx --package=coopani-world-agent-bridge@0.2.0 coopani-mail</code>
-                  <p class="ab-muted">${isZh ? '分别选择桌宠端、本地对端。各自生成并保存密钥。这里仅填写两端的公开地址，请勿粘贴密钥或一次性链接。' : 'Choose Desktop and Local peer separately. Save each key in private. Enter public addresses only. Never paste keys or links here.'}</p>
-                  <label class="ab-reg-lbl">${isZh ? '桌宠端公开地址' : 'Desktop public address'}<input class="ab-input" autocomplete="off" spellcheck="false" data-role="desk" placeholder="desk:…" maxlength="37" value="${escapeHtml(addresses.desk)}"></label>
-                  <label class="ab-reg-lbl">${isZh ? '本地对端公开地址' : 'Local peer public address'}<input class="ab-input" autocomplete="off" spellcheck="false" data-role="bot" placeholder="bot:…" maxlength="36" value="${escapeHtml(addresses.bot)}"></label>
-                  <button class="ab-btn" type="button" data-action="register-box" ${registering ? 'disabled' : ''}>${isZh ? '登记两个公开地址，生成专箱号' : 'Register addresses and get mailbox ID'}</button>
-                  <div role="status" class="ab-muted">${escapeHtml(registration)}</div>
-                  <p class="ab-muted">${isZh ? '把专箱号分别填回两个本机页面。核对地址后，一端发起配对，另一端刷新并在五分钟内输入短码。收发、临时参考与解绑都在本机页面完成。不会自动连接编程助手。' : 'Enter the ID in both local pages. Check addresses, invite on one side, then refresh and enter the code on the other within five minutes. Send, read and unpair there. No automatic agent connection.'}</p>
-                </div>
-              </details>
-
-              <details class="ab-details"${detailsOpen ? ' open' : ''}>
-                <summary>${isZh ? '扩展名旁边那两盏灯怎么看？' : 'Status Lamps Guide'}</summary>
-                <div class="ab-details-body">
-                  <ul class="ab-lamp-guide">
-                    <li><strong>${isZh ? '绿灯' : 'Green'}</strong>：${isZh ? '第一盏表示信箱目录可用，第二盏表示轮询正常。' : 'The first lamp shows folder availability. The second shows poller status.'}</li>
-                    <li><strong>${isZh ? '灰灯' : 'Gray'}</strong>：${isZh ? '尚未填写 bridgeDir 或未启用，属于正常待命。' : 'Unconfigured or idle; no action needed unless you want to enable it.'}</li>
-                    <li><strong>${isZh ? '红灯' : 'Red'}</strong>：${isZh ? '第一盏提示目录异常或占用冲突。第二盏提示轮询异常或收信暂停。' : 'The first lamp flags folder errors or conflicts. The second flags a stalled poller or paused collection.'}</li>
-                  </ul>
+            <section class="ab-card">
+              <div class="ab-card-head">
+                <div class="ab-card-head-text">
+                  <h3 class="ab-card-title">${isZh ? '本宠专属信箱（多宠防撞）' : 'Dedicated Mailbox (Multi-Companion Safe)'}</h3>
                   <p class="ab-muted">${isZh
-                    ? '收信节奏：目录可用且状态校验通过时，扩展每 2 秒轮询一次 from-agent/inbox/，文件写入稳定约 1.2 秒后自动投递给桌宠并在送达后移入「已归档」（面板仅计数量，不展开待收正文）。'
-                    : 'Inbox timing: when the folder and state are ready, the extension polls from-agent/inbox/ every 2s and delivers files after ~1.2s of write stability before moving them to Archived (count only; pending letters are not listed).'}</p>
-                  <p class="ab-muted">${isZh
-                    ? '状态文件异常时，暂停自动投递与归档，原件留在待收目录。恢复正常后，若今日额度已满，新简报将直接归档。'
-                    : 'Invalid state pauses delivery and archiving. Originals stay in the inbox. After recovery, new briefs go directly to the archive if the daily quota is full.'}</p>
+                    ? '用途：为当前桌宠绑定独占目录（内含 .agent-bridge-owner.json 防多宠抢信）。「选择文件夹切换…」用系统弹窗选目录；「应用输入路径」使文本框路径生效；「复制当前路径」方便填给外部助手；冲突时点「一键新建」生成独立目录。'
+                    : 'Bind an exclusive exchange folder for this companion. Buttons pick via native dialog, apply typed path, copy current path, or auto-create an isolated sibling directory on conflict.'}</p>
                 </div>
-              </details>
+              </div>
+              <div class="ab-dir-form">
+                <input
+                  type="text"
+                  class="ab-input"
+                  data-role="dir-input"
+                  value="${escapeHtml(draftDir)}"
+                  placeholder="${isZh ? '填写本宠独立空目录的完整路径' : 'Absolute path of an empty folder'}"
+                  ${busy ? 'disabled' : ''}
+                />
+                <div class="ab-dir-actions">
+                  ${canPickDir ? `
+                    <button type="button" class="ab-btn" data-action="pick-dir" ${busy ? 'disabled' : ''}>
+                      ${pickingDir ? (isZh ? '选择中…' : 'Choosing…') : (isZh ? '选择文件夹切换…' : 'Choose Folder…')}
+                    </button>
+                  ` : ''}
+                  <button type="button" class="ab-btn ${canPickDir ? 'ab-btn-ghost' : ''}" data-action="save-dir" ${busy ? 'disabled' : ''}>
+                    ${savingDir ? (isZh ? '应用中…' : 'Applying…') : (isZh ? '应用输入路径' : 'Apply Path')}
+                  </button>
+                  ${s.bridgeDir ? `
+                    <button type="button" class="ab-btn ab-btn-ghost" data-action="copy-dir" ${busy ? 'disabled' : ''}>
+                      ${isZh ? '复制当前路径' : 'Copy Path'}
+                    </button>
+                  ` : ''}
+                  ${showSuggestedBtn ? `
+                    <button type="button" class="ab-btn ab-btn-ghost" data-action="use-suggested-dir" ${busy ? 'disabled' : ''}>
+                      ${isZh ? `一键新建：${escapeHtml(s.suggestedDedicatedDir)}` : `Quick Create: ${escapeHtml(s.suggestedDedicatedDir)}`}
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+              ${dirFeedback ? `
+                <div class="ab-feedback is-${escapeHtml(dirFeedback.tone)}">${escapeHtml(dirFeedback.msg)}</div>
+              ` : ''}
+            </section>
+
+            <div class="ab-stats">
+              <div class="ab-stat"><div class="ab-stat-v">${s.counts.inbox}</div><div class="ab-stat-k">${isZh ? '待收 / inbox' : 'inbox'}</div></div>
+              <div class="ab-stat"><div class="ab-stat-v">${s.counts.archived}</div><div class="ab-stat-k">${isZh ? '已归档 / archived' : 'archived'}</div></div>
+              <div class="ab-stat"><div class="ab-stat-v">${s.counts.outbox}</div><div class="ab-stat-k">${isZh ? '待取 / outbox' : 'outbox'}</div></div>
+              <div class="ab-stat"><div class="ab-stat-v">${s.counts.done}</div><div class="ab-stat-k">${isZh ? '已取走 / done' : 'done'}</div></div>
+              <div class="ab-stat">
+                <div class="ab-stat-v">${s.dailyCount}/${s.dailyInboundLimit}</div>
+                <div class="ab-stat-k">${isZh ? '今日额度' : 'Daily Quota'}</div>
+              </div>
+            </div>
+            <div class="ab-hint-bar">
+              ${isZh
+                ? '指标说明：<strong>inbox</strong> 外部刚投递待接收 · <strong>archived</strong> 桌宠已读并归档 · <strong>outbox</strong> 桌宠写给工坊的待取便签 · <strong>done</strong> 外部已取走触发回执 · <strong>今日额度</strong> 单日入站限流防刷屏。'
+                : 'Metrics: <strong>inbox</strong> pending incoming · <strong>archived</strong> ingested briefs · <strong>outbox</strong> notes for agent · <strong>done</strong> picked-up receipts · <strong>Daily Quota</strong> daily inbound cap.'}
             </div>
 
-            <footer class="ab-fb-band">
-              <div class="ab-fb-top">
-                <span class="ab-muted">${isZh ? '问题反馈与交流：纯本地传书，不读仓库、终端或工作区记忆。' : 'Feedback & community: local folder exchange only; never reads repos or workspace memory.'}</span>
-                <div class="ab-fb-actions">
-                  <button type="button" class="ab-btn ab-btn-ghost ab-btn-xs" data-action="copy-diag">${isZh ? '复制诊断（报 bug）' : 'Copy Diagnostics'}</button>
-                  <button type="button" class="ab-btn ab-btn-ghost ab-btn-xs" data-action="copy-suggest">${isZh ? '复制建议模板' : 'Copy Suggestion'}</button>
+            <section class="ab-card">
+              <div class="ab-card-head">
+                <div class="ab-card-head-text">
+                  <h3 class="ab-card-title">${isZh ? '一键复制接入指令' : 'One-Click Agent Setup'}</h3>
+                  <p class="ab-muted">${isZh
+                    ? `用途：先选择下方编程助手标签，再点「复制指令」贴入规则文件（${escapeHtml(tab.whereZh)}），助手就知道该往哪传书与收信。`
+                    : `Select your coding agent tab and copy the rule snippet (${escapeHtml(tab.whereEn)}).`}</p>
                 </div>
+                <button type="button" class="ab-btn" data-action="copy-prompt">${isZh ? '复制指令' : 'Copy Prompt'}</button>
+              </div>
+              <div class="ab-tabs" role="tablist">
+                ${IDE_TABS.map((t) => `
+                  <button type="button" class="ab-tab${t.id === activeTab ? ' is-active' : ''}" data-tab="${t.id}">
+                    ${escapeHtml(t.id === 'generic' && !isZh ? 'Generic' : t.label)}
+                  </button>
+                `).join('')}
+              </div>
+              <pre class="ab-pre" id="ab-prompt-pre">${escapeHtml(promptText)}</pre>
+            </section>
+
+            <div class="ab-grid">
+              <section class="ab-card">
+                <div>
+                  <h3 class="ab-card-title">${isZh ? '最近已归档简报 (archived/)' : 'Recent Archived Briefs (archived/)'}</h3>
+                  <p class="ab-muted">${isZh ? '用途：只读展示最近从外部接收并完成推送的历史简报元数据；正文超过上限时，桌宠可用工具分段补读。' : 'Read-only metadata of recently received and archived agent briefs.'}</p>
+                </div>
+                ${renderRows(s.recentArchived, isZh ? '暂无已归档简报。' : 'No archived briefs yet.')}
+              </section>
+              <section class="ab-card">
+                <div>
+                  <h3 class="ab-card-title">${isZh ? '待外部取走便签 (outbox/)' : 'Pending Outbox Notes (outbox/)'}</h3>
+                  <p class="ab-muted">${isZh ? '用途：只读查看桌宠已写出但外部助手尚未移入 done/ 的便签；外部读完移走后桌宠会收到回执。' : 'Notes written by this companion awaiting external pickup into done/.'}</p>
+                </div>
+                ${renderRows(s.recentOutbox, isZh ? '发件箱目前为空。' : 'Outbox is empty.')}
+              </section>
+            </div>
+
+            <section class="ab-card ab-register">
+              <h3 class="ab-card-title">${isZh ? '本机一对一专箱（自愿开启）' : 'Optional local one-to-one mailbox'}</h3>
+              <p class="ab-muted">${isZh ? '目录信箱照常工作。专箱仅供两端本人在本机查看，面板不能读信。请用 Node.js 24+ 在本机分别运行以下命令，每端打开自己的一次性链接。' : 'Folder mail stays separate. This panel cannot read private letters. With Node.js 24+, run the following command once per endpoint and open each private link locally.'}</p>
+              <code>npx --package=coopani-world-agent-bridge@0.2.0 coopani-mail</code>
+              <p class="ab-muted">${isZh ? '分别选择桌宠端、本地对端。各自生成并保存密钥。这里仅填写两端的公开地址，请勿粘贴密钥或一次性链接。' : 'Choose Desktop and Local peer separately. Save each key in private. Enter public addresses only. Never paste keys or links here.'}</p>
+              <label>${isZh ? '桌宠端公开地址' : 'Desktop public address'}<input class="ab-input" autocomplete="off" spellcheck="false" data-role="desk" placeholder="desk:…" maxlength="37" value="${escapeHtml(addresses.desk)}"></label>
+              <label>${isZh ? '本地对端公开地址' : 'Local peer public address'}<input class="ab-input" autocomplete="off" spellcheck="false" data-role="bot" placeholder="bot:…" maxlength="36" value="${escapeHtml(addresses.bot)}"></label>
+              <button class="ab-btn" type="button" data-action="register-box" ${registering ? 'disabled' : ''}>${isZh ? '登记两个公开地址，生成专箱号' : 'Register addresses and get mailbox ID'}</button>
+              <div role="status">${escapeHtml(registration)}</div>
+              <p class="ab-muted">${isZh ? '把专箱号分别填回两个本机页面。核对地址后，一端发起配对，另一端刷新并在五分钟内输入短码。收发、临时参考与解绑都在本机页面完成。不会自动连接编程助手。' : 'Enter the ID in both local pages. Check addresses, invite on one side, then refresh and enter the code on the other within five minutes. Send, read and unpair there. No automatic agent connection.'}</p>
+            </section>
+
+            <section class="ab-card ab-fb-card">
+              <div class="ab-card-head">
+                <div class="ab-card-head-text">
+                  <h3 class="ab-card-title">${isZh ? '问题反馈、建议与交流群' : 'Feedback, Suggestions & Community'}</h3>
+                  <p class="ab-muted">${isZh
+                    ? '用途：遇到传书卡住、想要新适配或提改进意见时，先一键复制下方脱敏诊断或建议模板，再粘贴发到交流群或反馈邮箱即可（所有按钮均不泄露本地路径与个人身份）。'
+                    : 'Copy sanitized diagnostics (bugs) or structured template (suggestions) and share via QQ group or feedback email.'}</p>
+                </div>
+              </div>
+              <div class="ab-fb-actions">
+                <button type="button" class="ab-btn" data-action="copy-diag">${isZh ? '复制诊断（报 bug）' : 'Copy Diagnostics'}</button>
+                <button type="button" class="ab-btn ab-btn-ghost" data-action="copy-suggest">${isZh ? '复制建议模板（提意见）' : 'Copy Suggestion Template'}</button>
               </div>
               <div class="ab-fb-channels">
                 <div class="ab-fb-ch">
-                  <span class="ab-muted">${isZh ? 'QQ 群：' : 'QQ Group: '}<code class="ab-inline-code">${QQ_GROUP}</code></span>
+                  <span class="ab-muted">${isZh ? 'QQ 交流群：' : 'QQ Group: '}<code class="ab-inline-code">${QQ_GROUP}</code></span>
                   <button type="button" class="ab-btn ab-btn-ghost ab-btn-xs" data-action="copy-qq">${isZh ? '复制群号' : 'Copy QQ'}</button>
                 </div>
                 <div class="ab-fb-ch">
@@ -551,26 +391,19 @@ export default {
                   <button type="button" class="ab-btn ab-btn-ghost ab-btn-xs" data-action="copy-email">${isZh ? '复制邮箱' : 'Copy Email'}</button>
                 </div>
               </div>
-            </footer>
-          `;
+            </section>
 
-          // Restore focus, selection and scroll after re-render
-          if (savedRole) {
-            const el2 = container.querySelector(`[data-role="${savedRole}"]`);
-            if (el2 && !el2.disabled) {
-              el2.focus?.({ preventScroll: true });
-              if (savedSelStart !== null && savedSelEnd !== null && typeof el2.setSelectionRange === 'function') {
-                try { el2.setSelectionRange(savedSelStart, savedSelEnd); } catch {}
-              }
-            }
-          } else if (savedTab) {
-            container.querySelector(`[data-tab="${savedTab}"]`)?.focus?.({ preventScroll: true });
-          } else if (savedAction) {
-            container.querySelector(`[data-action="${savedAction}"]`)?.focus?.({ preventScroll: true });
-          }
-          if (doc.defaultView && Math.abs((doc.defaultView.scrollY || 0) - savedScrollY) > 2) {
-            doc.defaultView.scrollTo(0, savedScrollY);
-          }
+            <details class="ab-details"${detailsOpen ? ' open' : ''}>
+              <summary>${isZh ? '扩展名旁边那两盏灯怎么看？' : 'Status Lamps Guide'}</summary>
+              <div class="ab-details-body">
+                <ul class="ab-lamp-guide">
+                  <li><strong>${isZh ? '绿灯' : 'Green'}</strong>：${isZh ? '本宠独占交换目录且轮询心跳正常。' : 'Dedicated folder writable and poller running normally.'}</li>
+                  <li><strong>${isZh ? '灰灯' : 'Gray'}</strong>：${isZh ? '尚未填写 bridgeDir 或未启用，属于正常待命。' : 'Unconfigured or idle; no action needed unless you want to enable it.'}</li>
+                  <li><strong>${isZh ? '红灯' : 'Red'}</strong>：${isZh ? '目录不可写、路径与宿主冲突、或多只桌宠共用同一目录已触发冲突保护。' : 'Directory error, host path overlap, or multi-companion folder conflict.'}</li>
+                </ul>
+              </div>
+            </details>
+          `;
         }
 
         function isEditingDirInput() {
@@ -578,39 +411,27 @@ export default {
           return Boolean(activeEl && activeEl.getAttribute && ['dir-input', 'desk', 'bot'].includes(activeEl.getAttribute('data-role')));
         }
 
-        function checkedSnapshot(value) {
-          if (!isRecord(value)) throw new Error(isZh ? '状态数据无效，稍后将重试。' : 'Invalid status data. Retrying shortly.');
-          return value;
-        }
-
         async function refresh() {
-          if (refreshing || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
-          const seq = ++refreshSeq;
-          refreshing = true;
+          if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
           try {
             const next = await ctx.invoke('snapshot', []);
-            if (seq !== refreshSeq || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
-            checkedSnapshot(next);
+            if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
             const nextJson = JSON.stringify(next);
             if (nextJson === lastSnapJson && loadError === '') return;
             snapshot = next;
             lastSnapJson = nextJson;
             loadError = '';
           } catch (err) {
-            if (seq !== refreshSeq || isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
+            if (isAborted() || pickingDir || savingDir || isEditingDirInput()) return;
             const msg = err instanceof Error ? err.message : String(err);
             if (msg === loadError) return;
             loadError = msg;
-          } finally {
-            if (seq === refreshSeq) refreshing = false;
           }
           render();
         }
 
         async function applyBridgeDir(nextDir) {
           if (isAborted() || savingDir) return;
-          ++refreshSeq;
-          refreshing = false;
           savingDir = true;
           dirFeedback = null;
           render();
@@ -618,17 +439,19 @@ export default {
             const res = await ctx.invoke('setBridgeDir', [nextDir]);
             if (isAborted()) return;
             if (res && res.ok) {
-              snapshot = checkedSnapshot(res.snapshot);
-              lastSnapJson = JSON.stringify(snapshot);
-              draftDir = res.bridgeDir || snapshot.bridgeDir || nextDir;
+              if (res.snapshot) {
+                snapshot = res.snapshot;
+                lastSnapJson = JSON.stringify(res.snapshot);
+              }
+              draftDir = res.bridgeDir || nextDir;
               dirDirty = false;
               loadError = '';
               if (res.unchanged) {
                 dirFeedback = {
                   tone: 'info',
                   msg: isZh
-                    ? `当前已经在用这个目录（${draftDir}）。`
-                    : `Already using this folder (${draftDir}).`,
+                    ? `当前已经在用这个目录（${res.bridgeDir}）。`
+                    : `Already using this folder (${res.bridgeDir}).`,
                 };
               } else {
                 const prevSuffix = res.previousDir
@@ -637,8 +460,8 @@ export default {
                 dirFeedback = {
                   tone: 'ok',
                   msg: isZh
-                    ? `已切换至新目录：${draftDir}${prevSuffix}`
-                    : `Switched to dedicated folder: ${draftDir}${prevSuffix}`,
+                    ? `已切换至新目录：${res.bridgeDir}${prevSuffix}`
+                    : `Switched to dedicated folder: ${res.bridgeDir}${prevSuffix}`,
                 };
               }
             } else {
@@ -704,19 +527,13 @@ export default {
           if (target && target.getAttribute && target.getAttribute('data-role') === 'dir-input') {
             draftDir = target.value;
             dirDirty = true;
-            const badge = container.querySelector('[data-dirty-badge]');
-            if (badge) badge.hidden = false;
           }
         }, { signal: ctx.signal });
 
         container.addEventListener('toggle', (ev) => {
-          const elT = ev.target;
-          if (!elT || !elT.classList) return;
-          if (elT.classList.contains('ab-details')) detailsOpen = Boolean(elT.open);
-          const dk = elT.getAttribute?.('data-drawer');
-          if (dk === 'dir') dirDrawerOpen = Boolean(elT.open);
-          if (dk === 'prompt') promptDrawerOpen = Boolean(elT.open);
-          if (dk === 'local') localBoxOpen = Boolean(elT.open);
+          if (ev.target && ev.target.classList && ev.target.classList.contains('ab-details')) {
+            detailsOpen = Boolean(ev.target.open);
+          }
         }, { capture: true, signal: ctx.signal });
 
         container.addEventListener('click', async (ev) => {
@@ -800,7 +617,7 @@ export default {
           if (action === 'copy-suggest' && snapshot) {
             const ok = await copyText(buildSuggestionTemplate(snapshot, isZh), container, doc);
             if (!isAborted() && ok) {
-              flashButton(target, 'copy-suggest', isZh ? '已复制 ✓' : 'Copied ✓', isZh ? '复制建议模板' : 'Copy Suggestion');
+              flashButton(target, 'copy-suggest', isZh ? '已复制 ✓' : 'Copied ✓', isZh ? '复制建议模板（提意见）' : 'Copy Suggestion Template');
             }
             return;
           }

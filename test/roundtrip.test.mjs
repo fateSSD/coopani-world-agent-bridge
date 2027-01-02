@@ -7,7 +7,7 @@ import { setImmediate as flush } from 'node:timers/promises';
 import {
   AGENT_BRIDGE_DEFAULTS, AgentBridgeWorld, bridgeDirs, buildSenderKey, localDateKey, sanitizeTitleSlug, validateBridgeDir,
 } from '../src/index.ts';
-import panel from '../web/panel-0.2.0.js';
+import panel from '../web/panel-0.2.1.js';
 
 async function mailbox(t, initial) {
   const base = mkdtempSync(join(tmpdir(), 'bridge-roundtrip-'));

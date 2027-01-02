@@ -9,7 +9,7 @@ const assets = new Map([
   ['/', ['text/html', 'viewer.html']],
   ['/viewer.js', ['text/javascript', 'viewer.js']],
   ['/letter.js', ['text/javascript', 'letter.js']],
-  ['/style.css', ['text/css', 'panel-0.2.0.css']],
+  ['/style.css', ['text/css', 'panel-0.2.1.css']],
 ]);
 
 // One process serves one private page for at most 15 minutes. No sessions in cookies or URLs.
